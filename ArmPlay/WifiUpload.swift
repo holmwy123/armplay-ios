@@ -8,6 +8,7 @@ final class WifiUpload {
     static let port: UInt16 = 8080
     private var listener: NWListener?
     private(set) var received = 0
+    private(set) var skipped = 0
     var onChange: (() -> Void)?
 
     /// the phone's address on the Wi-Fi, like 192.168.1.20
@@ -64,7 +65,16 @@ final class WifiUpload {
         let parts = (lines.first ?? "").split(separator: " ").map(String.init)
         guard parts.count >= 2 else { c.cancel(); return }
         let method = parts[0], target = parts[1]
-        if method == "GET" { send(c, "200 OK", "text/html; charset=utf-8", Data(WifiUpload.page.utf8)); return }
+        if method == "GET" {
+            if let u = URLComponents(string: target), u.path == "/have" {          // the page asks first: is this file already on the phone?
+                let name = (u.queryItems?.first(where: { $0.name == "name" })?.value ?? "").split(separator: "/").last.map(String.init) ?? ""
+                let size = Int64(u.queryItems?.first(where: { $0.name == "size" })?.value ?? "") ?? -1
+                let has = Library.hasCopy(name, size)
+                if has { skipped += 1; DispatchQueue.main.async { self.onChange?() } }
+                send(c, "200 OK", "text/plain", Data((has ? "yes" : "no").utf8)); return
+            }
+            send(c, "200 OK", "text/html; charset=utf-8", Data(WifiUpload.page.utf8)); return
+        }
         guard method == "PUT", let comps = URLComponents(string: target) else { send(c, "405 Method Not Allowed", "text/plain", Data("no".utf8)); return }
         var length = 0
         for l in lines.dropFirst() where l.lowercased().hasPrefix("content-length:") { length = Int(l.dropFirst(15).trimmingCharacters(in: .whitespaces)) ?? 0 }
@@ -115,24 +125,46 @@ final class WifiUpload {
         let opts = Systems.all.map { "<option>\($0.title)</option>" }.joined()
         return """
         <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ArmPlay</title>
-        <style>body{background:#0b0d12;color:#fff;font:16px -apple-system,Segoe UI,sans-serif;margin:0;padding:28px;max-width:640px}
-        h1{font-size:26px}p{color:#b3b8c4}select,button,input{font:inherit;color:#fff;background:#232733;border:0;border-radius:10px;padding:10px 14px;margin:6px 6px 6px 0}
-        button{background:#7c5cff;cursor:pointer}#log div{padding:5px 0;border-bottom:1px solid #1f2430;color:#c9beff}.bar{height:6px;background:#232733;border-radius:3px;margin-top:4px}.bar i{display:block;height:6px;background:#3ab7ff;border-radius:3px;width:0}</style></head>
-        <body><h1>Send games to ArmPlay</h1>
-        <p>Pick files, or a whole folder, and they are copied to the phone. Keep the ArmPlay screen open on the phone until it finishes.</p>
-        <p>Console: <select id="sys"><option value="">Pick by file type</option>\(opts)</select><br><small>(Needed only for .iso files, which several consoles use.)</small></p>
-        <p><input id="files" type="file" multiple> <button onclick="go('files')">Send files</button></p>
-        <p><input id="dir" type="file" webkitdirectory> <button onclick="go('dir')">Send folder</button></p>
-        <div id="log"></div>
+        <style>
+        *{box-sizing:border-box}body{background:#0b0d12;color:#fff;font:16px -apple-system,Segoe UI,Roboto,sans-serif;margin:0;padding:32px 20px;display:flex;justify-content:center}
+        main{width:100%;max-width:720px}h1{font-size:28px;margin:0 0 6px}.sub{color:#b3b8c4;margin:0 0 22px}
+        #zone{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;height:220px;border:2px dashed #4a4f66;border-radius:22px;background:#151926;cursor:pointer;text-align:center;transition:.15s}
+        #zone.over{border-color:#7c5cff;background:#1d2140}#zone b{font-size:20px}#zone span{color:#b3b8c4}
+        .link{margin-top:12px;color:#c9beff;cursor:pointer;background:none;border:0;font:inherit;padding:0;text-decoration:underline}
+        details{margin-top:16px;color:#b3b8c4}select{font:inherit;color:#fff;background:#232733;border:0;border-radius:10px;padding:8px 12px;margin-top:8px}
+        #sum{margin:22px 0 8px;color:#c9beff}.row{padding:8px 0;border-bottom:1px solid #1f2430;font-size:14px;word-break:break-all}
+        .bar{height:5px;background:#232733;border-radius:3px;margin-top:6px}.bar i{display:block;height:5px;background:#3ab7ff;border-radius:3px;width:0}
+        .ok{color:#6fe39a}.skip{color:#b3b8c4}.bad{color:#ff6b6b}
+        </style></head><body><main>
+        <h1>Send games to ArmPlay</h1>
+        <p class="sub">Drop files or folders here, or click the box to choose files. Keep ArmPlay open on the phone until it finishes.</p>
+        <div id="zone"><b>Drop games here</b><span>or click to choose files (hold Ctrl or Shift to pick several)</span></div>
+        <input id="files" type="file" multiple hidden><input id="dir" type="file" webkitdirectory hidden>
+        <button class="link" onclick="document.getElementById('dir').click()">Choose a whole folder instead</button>
+        <details><summary>Only for .iso files</summary>Several consoles use .iso. If your files aren&#39;t in folders named after the console, pick it here:<br>
+        <select id="sys"><option value="">Pick by folder and file type</option>\(opts)</select></details>
+        <div id="sum"></div><div id="log"></div>
         <script>
-        async function go(id){const fs=[...document.getElementById(id).files];const sys=document.getElementById('sys').value;
-        for(const f of fs){const row=document.createElement('div');row.innerHTML=f.name+'<div class=bar><i></i></div>';document.getElementById('log').prepend(row);
-        const name=f.webkitRelativePath||f.name;
-        await new Promise(res=>{const x=new XMLHttpRequest();x.open('PUT','/up?name='+encodeURIComponent(name)+'&sys='+encodeURIComponent(sys));
-        x.upload.onprogress=e=>{row.querySelector('i').style.width=(100*e.loaded/e.total)+'%'};
-        x.onload=()=>{row.querySelector('i').style.width='100%';row.firstChild.textContent=f.name+(x.status==200?'  \\u2713 sent':'  failed');res()};
-        x.onerror=()=>{row.firstChild.textContent=f.name+'  failed';res()};x.send(f);});}}
-        </script></body></html>
+        const z=document.getElementById('zone'),log=document.getElementById('log'),sum=document.getElementById('sum');
+        let sent=0,skipped=0,failed=0,total=0,queue=Promise.resolve();
+        function upd(){sum.textContent=sent+' sent, '+skipped+' already on the phone (not copied), '+failed+' failed, of '+total}
+        z.onclick=()=>document.getElementById('files').click();
+        document.getElementById('files').onchange=e=>{add([...e.target.files].map(f=>({f,name:f.name})));e.target.value=''};
+        document.getElementById('dir').onchange=e=>{add([...e.target.files].map(f=>({f,name:f.webkitRelativePath||f.name})));e.target.value=''};
+        z.ondragover=e=>{e.preventDefault();z.classList.add('over')};z.ondragleave=()=>z.classList.remove('over');
+        z.ondrop=async e=>{e.preventDefault();z.classList.remove('over');const out=[];const items=[...e.dataTransfer.items].map(i=>i.webkitGetAsEntry&&i.webkitGetAsEntry());
+          async function walk(en){if(!en)return;if(en.isFile){await new Promise(r=>en.file(f=>{out.push({f,name:en.fullPath.replace(/^\//,'')});r()}))}
+            else{const rd=en.createReader();let all=[];while(true){const b=await new Promise(r=>rd.readEntries(r));if(!b.length)break;all=all.concat(b)}for(const c of all)await walk(c)}}
+          for(const en of items)await walk(en);add(out)};
+        function add(list){for(const it of list){total++;const row=document.createElement('div');row.className='row';row.innerHTML='<span></span><div class=bar><i></i></div>';row.firstChild.textContent=it.name;log.prepend(row);
+          queue=queue.then(()=>one(it,row))}upd()}
+        async function one(it,row){const sys=document.getElementById('sys').value;const bar=row.querySelector('i'),label=row.firstChild;
+          try{const h=await fetch('/have?name='+encodeURIComponent(it.name)+'&size='+it.f.size);if((await h.text())==='yes'){skipped++;bar.style.width='100%';label.textContent=it.name+'  \u2014 already on the phone, not copied';label.className='skip';upd();return}}catch(e){}
+          await new Promise(res=>{const x=new XMLHttpRequest();x.open('PUT','/up?name='+encodeURIComponent(it.name)+'&sys='+encodeURIComponent(sys));
+            x.upload.onprogress=e=>{bar.style.width=(100*e.loaded/e.total)+'%'};
+            x.onload=()=>{if(x.status==200){sent++;bar.style.width='100%';label.textContent=it.name+'  \u2713 sent';label.className='ok'}else{failed++;label.textContent=it.name+'  failed';label.className='bad'}upd();res()};
+            x.onerror=()=>{failed++;label.textContent=it.name+'  failed';label.className='bad';upd();res()};x.send(it.f)})}
+        </script></main></body></html>
         """
     }
 }

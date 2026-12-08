@@ -89,8 +89,10 @@ final class LauncherViewController: UIViewController {
         wifi = w
         let address = "http://\(ip):\(WifiUpload.port)"
         let a = UIAlertController(title: "Send games from a computer", message: "On a computer on the same Wi-Fi, open\n\(address)\nin a web browser, then pick your games. Keep this screen open until they finish.\n\n0 received", preferredStyle: .alert)
-        w.onChange = { [weak a] in a?.message = "On a computer on the same Wi-Fi, open\n\(address)\nin a web browser, then pick your games. Keep this screen open until they finish.\n\n\(w.received) received" }
+        w.onChange = { [weak a] in a?.message = "On a computer on the same Wi-Fi, open\n\(address)\nin a web browser, then pick your games. Keep this screen open until they finish.\n\n\(w.received) received, \(w.skipped) already here (not copied)" }
+        UIApplication.shared.isIdleTimerDisabled = true          // (the screen stays awake while games arrive)
         a.addAction(UIAlertAction(title: "Done", style: .default) { [weak self] _ in
+            UIApplication.shared.isIdleTimerDisabled = false
             w.stop(); self?.wifi = nil; self?.launcher.setGames(Library.scan()); self?.launcher.refresh()
         })
         present(a, animated: true)
@@ -116,16 +118,35 @@ extension LauncherViewController: UIDocumentPickerDelegate {
         present(a, animated: true)
         DispatchQueue.global(qos: .userInitiated).async {
             let fm = FileManager.default
+            var copied = 0, skipped = 0
+            /// copies a file or a whole folder; a file already here (same name, same size) is left out
+            func copyIn(_ src: URL, to dir: URL) {
+                let isDir = (try? src.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+                if isDir {
+                    let sub = dir.appendingPathComponent(src.lastPathComponent, isDirectory: true)
+                    for item in (try? fm.contentsOfDirectory(at: src, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])) ?? [] { copyIn(item, to: sub) }
+                    return
+                }
+                let size = Int64((try? src.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? -1)
+                if Library.hasCopy(src.lastPathComponent, size) { skipped += 1; return }
+                let dest = dir.appendingPathComponent(src.lastPathComponent)
+                if fm.fileExists(atPath: dest.path) { skipped += 1; return }
+                try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+                if (try? fm.copyItem(at: src, to: dest)) != nil { copied += 1 }
+            }
             for u in urls {
                 let ok = u.startAccessingSecurityScopedResource()
-                let dest = Library.documents.appendingPathComponent(u.lastPathComponent)
-                if !fm.fileExists(atPath: dest.path) { try? fm.copyItem(at: u, to: dest) }
+                copyIn(u, to: Library.documents)
                 if ok { u.stopAccessingSecurityScopedResource() }
             }
             DispatchQueue.main.async { [weak self] in
                 self?.launcher.setGames(Library.scan())
                 self?.launcher.refresh()
-                a.dismiss(animated: true)
+                a.dismiss(animated: true) {
+                    let done = UIAlertController(title: "Games added", message: "\(copied) copied" + (skipped > 0 ? ", \(skipped) already on the phone (not copied)" : ""), preferredStyle: .alert)
+                    done.addAction(UIAlertAction(title: "OK", style: .default))
+                    self?.present(done, animated: true)
+                }
             }
         }
     }
