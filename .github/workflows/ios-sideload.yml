@@ -11,6 +11,16 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - name: Get the emulator cores (built by the "iOS cores" workflow)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          ID=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/cores-latest" --jq '.assets[] | select(.name=="cores-ios.zip") | .id')
+          gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$ID" > cores-ios.zip
+          mkdir -p Frameworks
+          unzip -q -o cores-ios.zip -d Frameworks
+          ls Frameworks
       - name: Xcode and XcodeGen
         run: |
           xcodebuild -version

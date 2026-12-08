@@ -19,13 +19,16 @@ struct SystemInfo: Identifiable {
     let extensions: [String]
     /// "now" = planned for the first builds; "tryout" = we try it and see how fast it is; "jit" = only with JIT
     let plan: String
+    /// the core (a framework inside the app) that plays it; nil until one is built
+    var core: String? = nil
 }
 
 enum Systems {
+    static func byId(_ id: String) -> SystemInfo? { all.first { $0.id == id } }
     static let all: [SystemInfo] = [
-        SystemInfo(id: "nes", title: "NES", extensions: ["nes"], plan: "now"),
+        SystemInfo(id: "nes", title: "NES", extensions: ["nes"], plan: "now", core: "QuickNES"),
         SystemInfo(id: "snes", title: "Super NES", extensions: ["sfc", "smc"], plan: "now"),
-        SystemInfo(id: "gba", title: "Game Boy Advance", extensions: ["gba"], plan: "now"),
+        SystemInfo(id: "gba", title: "Game Boy Advance", extensions: ["gba"], plan: "now", core: "mGBA"),
         SystemInfo(id: "n64", title: "Nintendo 64", extensions: ["z64", "n64", "v64"], plan: "now"),
         SystemInfo(id: "ds", title: "Nintendo DS", extensions: ["nds"], plan: "now"),
         SystemInfo(id: "psx", title: "PlayStation", extensions: ["cue", "chd", "pbp"], plan: "now"),

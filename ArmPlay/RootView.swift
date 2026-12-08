@@ -4,24 +4,7 @@ import SwiftUI
 /// built after their mockups are approved.
 struct RootView: View {
     var body: some View {
-        TabView {
-            LibraryPlaceholder().tabItem { Label("Games", systemImage: "gamecontroller") }
-            LogView().tabItem { Label("Log", systemImage: "doc.text") }
-        }
-    }
-}
-
-struct LibraryPlaceholder: View {
-    var body: some View {
-        NavigationStack {
-            List(Systems.all) { s in
-                VStack(alignment: .leading) {
-                    Text(s.title)
-                    Text(s.plan == "now" ? "planned for the first builds" : "we'll try it and see how fast it runs").font(.footnote).foregroundStyle(.secondary)
-                }
-            }
-            .navigationTitle("ArmPlay")
-        }
+        LauncherRepresentable().ignoresSafeArea().background(Color(red: 0x0B / 255, green: 0x0D / 255, blue: 0x12 / 255)).preferredColorScheme(.dark)
     }
 }
 
