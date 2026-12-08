@@ -129,7 +129,8 @@ enum Library {
     static func scan() -> [Game] {
         tidy()
         let fm = FileManager.default
-        guard let en = fm.enumerator(at: documents, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else { return [] }
+        // only the ROMs folder is read: a game left outside it is moved in (or removed if it's already there) by tidy() just above
+        guard let en = fm.enumerator(at: romsDir, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else { return [] }
         var out: [Game] = []
         let base = documents.path
         for case let url as URL in en {
