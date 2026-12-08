@@ -32,6 +32,7 @@ final class LauncherView: UIView {
     private var setCat = 0
     private var setY: CGFloat = 0
     private var setVel: CGFloat = 0
+    private var setDrag = false
     private var toast: String? = nil
     private var toastUntil: CFTimeInterval = 0
 
@@ -120,7 +121,7 @@ final class LauncherView: UIView {
         libSel = min(libSel, max(0, lib.count - 1))
         scroll = CGFloat(homeSel); scrollTarget = scroll
         bgCur = home.indices.contains(homeSel) ? home[homeSel] : nil
-        cardCache.removeAll()
+        cardCache.removeAll(); setPageImg = nil; overlayImg = nil
         layoutLib()
     }
 
@@ -129,7 +130,7 @@ final class LauncherView: UIView {
         super.layoutSubviews()
         W = bounds.width; H = bounds.height
         u = min(H / 360, W / 640)
-        cardCache.removeAll()
+        cardCache.removeAll(); setPageImg = nil; overlayImg = nil
         layoutLib()
     }
     private var cardH: CGFloat { min(215 * u, min((H - barH - topH) * 0.64, H - barH - 8 * u - topH - 84 * u)) }
@@ -182,7 +183,18 @@ final class LauncherView: UIView {
         if abs(dt) > 0.002 { tabX += dt * 0.25; moving = true } else { tabX = tabXTarget }
         if bgFade < 1 { bgFade = min(1, bgFade + 0.1); moving = true }
         if abs(libYVel) > 0.3 { libY += libYVel; libYVel *= 0.94; clampLibY(); moving = true } else { libYVel = 0 }
-        if settingsOpen && abs(setVel) > 0.3 { setY += setVel; setVel *= 0.94; if setY < 0 || setY > spMax { setY = max(0, min(spMax, setY)); setVel = 0 }; moving = true } else { setVel = 0 }
+        if settingsOpen && !setDrag {
+            let f = CGFloat(max(0.5, min(3, (link?.targetTimestamp ?? 0) - (link?.timestamp ?? 0)) * 60))
+            let mx = spMax
+            if setY < 0 || setY > mx {          // past an end: it stretches, then springs back (like Android)
+                let bound = setY < 0 ? 0 : mx
+                setVel *= pow(0.5, f)
+                setY += setVel * f; setY += (bound - setY) * min(1, 0.16 * f)
+                if abs(setY - bound) < 0.3 { setY = bound; setVel = 0 } else { moving = true }
+            } else if abs(setVel) > 0.25 {
+                setY += setVel * f; setVel *= pow(0.95, f); moving = true
+            } else { setVel = 0 }
+        }
         if bootAt > 0 { moving = true }
         if toast != nil { if CACurrentMediaTime() > toastUntil { toast = nil }; moving = true }
         if moving { setNeedsDisplay() } else { link?.invalidate(); link = nil; setNeedsDisplay() }
@@ -614,7 +626,7 @@ final class LauncherView: UIView {
         var gamesPage: [SetItem] = [hd("Folders")]
         gamesPage.append(SetItem(label: "Games folder", value: "Files \u{203A} ArmPlay \u{203A} ROMs", action: files))
         gamesPage.append(SetItem(label: "Game data folder", value: "Files \u{203A} ArmPlay \u{203A} Game Data", action: files))
-        let scan: () -> Void = { [weak self] in guard let s = self else { return }; s.setGames(Library.scan()); s.say("\(s.games.count) games found") }
+        let scan: () -> Void = { [weak self] in guard let s = self else { return }; s.setGames(Library.scan()); s.setPageImg = nil; s.say("\(s.games.count) games found") }
         gamesPage.append(SetItem(label: "Scan for games", value: "\(games.count) games", action: scan))
         gamesPage.append(hd("What shows"))
         gamesPage += soon(["Show hidden games", "Removed games"])
@@ -660,14 +672,17 @@ final class LauncherView: UIView {
 
         return [("Appearance", appearance), ("Games", gamesPage), ("Play", play), ("Multiplayer", multi), ("Devices", devices), ("Profile", profile)]
     }
+    /// Settings keeps clear of the camera and the rounded corners (the screen's own safe area), like Android
+    private var setL: CGFloat { max(edge, safeAreaInsets.left + 6 * u) }
+    private var setR: CGFloat { max(edge, safeAreaInsets.right + 6 * u) }
     private func say(_ s: String) { toast = s; toastUntil = CACurrentMediaTime() + 2.2; kick() }
 
     // layout like Android's spLayout
     private var spTop: CGFloat { 66 * u }
     private var spSideW: CGFloat { 150 * u }
-    private var spX0: CGFloat { edge + spSideW + 18 * u }
-    private var spCols: Int { max(1, Int((W - edge - spX0 + 10 * u) / (185 * u + 10 * u))) }
-    private var spTileW: CGFloat { (W - edge - spX0 - CGFloat(spCols - 1) * 10 * u) / CGFloat(spCols) }
+    private var spX0: CGFloat { setL + spSideW + 18 * u }
+    private var spCols: Int { max(1, Int((W - setR - spX0 + 10 * u) / (185 * u + 10 * u))) }
+    private var spTileW: CGFloat { (W - setR - spX0 - CGFloat(spCols - 1) * 10 * u) / CGFloat(spCols) }
     private var spTileH: CGFloat { 54 * u }
     private func spLayout(_ items: [SetItem]) -> ([CGPoint], CGFloat) {
         let cols = spCols, tw = spTileW, th = spTileH, gap = 10 * u, hh = 30 * u
@@ -701,7 +716,7 @@ final class LauncherView: UIView {
     private static let ciCtx = CIContext()
     private var setBg: UIImage?
 
-    private func openSettings() { snapBehind(); settingsOpen = true; setY = 0; setVel = 0; kick() }
+    private func openSettings() { snapBehind(); setPageImg = nil; settingsOpen = true; setY = 0; setVel = 0; kick() }
     private func closeSettings() { settingsOpen = false; kick() }
 
     private func drawSetIcon(_ name: String, _ cx: CGFloat, _ cy: CGFloat, _ s: CGFloat) {
@@ -735,9 +750,9 @@ final class LauncherView: UIView {
         let c = ctx
         if let b = setBg { b.draw(in: bounds); argb(0xEB0B0D12).setFill() } else { argb(0xF70B0D12).setFill() }
         UIRectFill(bounds)
-        text("Settings", edge, 42 * u + 8 * u, font(22 * u, .bold), .white)
+        text("Settings", setL, 42 * u + 8 * u, font(22 * u, .bold), .white)
         // close (X) at the top right, where Android has it
-        let xx = W - edge - 14 * u, xy = 34 * u
+        let xx = W - setR - 14 * u, xy = 34 * u
         argb(0xCCFFFFFF).setStroke()
         let xp = UIBezierPath(); xp.lineWidth = 2.4 * u; xp.lineCapStyle = .round
         xp.move(to: CGPoint(x: xx - 8 * u, y: xy - 8 * u)); xp.addLine(to: CGPoint(x: xx + 8 * u, y: xy + 8 * u))
@@ -748,31 +763,49 @@ final class LauncherView: UIView {
         let pitch = min(54 * u, (H - spTop - 10 * u) / CGFloat(cats.count))
         for (i, cat) in cats.enumerated() {
             let y = spTop + CGFloat(i) * pitch, rh = pitch - 4 * u
-            let r = CGRect(x: edge - 8 * u, y: y, width: spSideW + 8 * u, height: rh)
+            let r = CGRect(x: setL - 8 * u, y: y, width: spSideW + 8 * u, height: rh)
             catRects.append(r)
             rrect(r, 14 * u, i == setCat ? argb(0x33FFFFFF) : argb(0x14FFFFFF))
             let isz = min(22 * u, rh * 0.5)
-            drawSetIcon(cat.0, edge + 6 * u + isz / 2, y + rh / 2, isz)
+            drawSetIcon(cat.0, setL + 6 * u + isz / 2, y + rh / 2, isz)
             let f = font((rh < 40 * u ? 14 : 15.5) * u, .medium)
-            text(ellipsize(cat.0, f, spSideW - (14 * u + isz) - 4 * u), edge + 14 * u + isz, y + rh / 2 + f.pointSize * 0.35, f, .white)
+            text(ellipsize(cat.0, f, spSideW - (14 * u + isz) - 4 * u), setL + 14 * u + isz, y + rh / 2 + f.pointSize * 0.35, f, .white)
         }
         let items = cats[min(setCat, cats.count - 1)].1
-        let (lay, _) = spLayout(items)
+        let (lay, total) = spLayout(items)
         let tw = spTileW, th = spTileH
+        for (i, it) in items.enumerated() where !it.head {
+            tileRects.append((CGRect(x: lay[i].x, y: spTop + lay[i].y - setY, width: tw, height: th), i))
+        }
+        // the page is drawn once into a tall picture; scrolling only slides the picture (that is what keeps it smooth)
+        if setPageImg == nil || setPageKey != setCat || setPageW != W {
+            let fmt = UIGraphicsImageRendererFormat(); fmt.opaque = false; fmt.scale = contentScaleFactor
+            let size = CGSize(width: W - spX0 + 6 * u, height: max(total, 1))
+            setPageImg = UIGraphicsImageRenderer(size: size, format: fmt).image { r in
+                r.cgContext.translateBy(x: -spX0, y: 0)
+                drawSetItems(items, lay, tw, th)
+            }
+            setPageKey = setCat; setPageW = W
+        }
         c.saveGState(); c.clip(to: CGRect(x: spX0 - 6 * u, y: spTop - 6 * u, width: W, height: H))
+        setPageImg?.draw(at: CGPoint(x: spX0, y: spTop - setY))
+        c.restoreGState()
+    }
+    private var setPageImg: UIImage?
+    private var setPageKey = -1
+    private var setPageW: CGFloat = 0
+    private func drawSetItems(_ items: [SetItem], _ lay: [CGPoint], _ tw: CGFloat, _ th: CGFloat) {
         for (i, it) in items.enumerated() {
-            let x = lay[i].x, y = spTop + lay[i].y - setY
-            if y > H || y + th < 0 { continue }
+            let x = lay[i].x, y = lay[i].y
             if it.head {
                 let hf = font(12 * u, .semibold); let t = it.label.uppercased()
                 let ts = NSAttributedString(string: t, attributes: [.font: hf, .foregroundColor: argb(0x99FFFFFF), .kern: 1.0 * u])
                 ts.draw(at: CGPoint(x: x + 4 * u, y: y + 20 * u - hf.ascender))
                 let w = ts.size().width
-                argb(0x1FFFFFFF).setFill(); UIRectFill(CGRect(x: x + 4 * u + w + 12 * u, y: y + 16 * u, width: max(0, W - edge - (x + 4 * u + w + 12 * u)), height: max(1, u)))
+                argb(0x1FFFFFFF).setFill(); UIRectFill(CGRect(x: x + 4 * u + w + 12 * u, y: y + 16 * u, width: max(0, W - setR - (x + 4 * u + w + 12 * u)), height: max(1, u)))
                 continue
             }
             let r = CGRect(x: x, y: y, width: tw, height: th)
-            tileRects.append((r, i))
             rrect(r, 14 * u, argb(0x17FFFFFF))
             let active = it.action != nil
             let lf = font(14 * u, .medium)
@@ -782,7 +815,6 @@ final class LauncherView: UIView {
                 text(ellipsize(l2, vf, tw - 26 * u), x + 13 * u, y + 41 * u, vf, it.value != nil ? argb(0xFFC9BEFF) : argb(0x8CFFFFFF))
             }
         }
-        c.restoreGState()
     }
 
     // MARK: start-up logo (the same one the icon has), played when the app opens and from Settings > Profile
@@ -839,13 +871,14 @@ final class LauncherView: UIView {
     @objc private func pan(_ gr: UIPanGestureRecognizer) {
         let t = gr.translation(in: self), v = gr.velocity(in: self)
         if settingsOpen {
-            if gr.location(in: self).x > spX0 - 10 * u || gr.state != .began {
-                switch gr.state {
-                case .began: setVel = 0
-                case .changed: setY = max(0, min(spMax, setY - t.y)); gr.setTranslation(.zero, in: self); setNeedsDisplay()
-                case .ended, .cancelled: setVel = -v.y / 60; kick()
-                default: break
-                }
+            switch gr.state {
+            case .began: setVel = 0; setDrag = true
+            case .changed:
+                let over = setY < 0 || setY > spMax
+                setY -= t.y * (over ? 0.35 : 1); setY = max(-70 * u, min(spMax + 70 * u, setY))
+                gr.setTranslation(.zero, in: self); setNeedsDisplay()
+            case .ended, .cancelled: setDrag = false; setVel = -v.y / 60; kick()
+            default: break
             }
             return
         }
@@ -917,7 +950,7 @@ final class LauncherView: UIView {
     }
 
     private func pickSort() {
-        onPickList?("Sort", ["A–Z", "Newest system", "Recent"]) { [weak self] i in self?.sortMode = i; self?.rebuild(); self?.libY = 0; self?.kick() }
+        onPickList?("Sort", ["A–Z", "Newest system", "Recent"]) { [weak self] i in self?.sortMode = i; self?.setPageImg = nil; self?.rebuild(); self?.libY = 0; self?.kick() }
     }
     private func pickFilter() {
         let sys = Systems.all.filter { s in games.contains { $0.systemId == s.id } }
@@ -927,7 +960,7 @@ final class LauncherView: UIView {
     }
 
     /// something changed about a game (favourite, last played): rebuild the lists
-    func refresh() { rebuild(); kick() }
+    func refresh() { rebuild(); setPageImg = nil; kick() }
 }
 
 private extension CGRect { var left: CGFloat { minX } }
