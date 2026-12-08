@@ -9,6 +9,8 @@ final class LauncherView: UIView {
     var onPickList: ((String, [String], @escaping (Int) -> Void) -> Void)?
     var onOpenLog: (() -> Void)?
     var onOpenFiles: (() -> Void)?
+    var onImport: (() -> Void)?
+    var onWifi: (() -> Void)?
 
     // ---- state
     private(set) var games: [Game] = []
@@ -627,7 +629,10 @@ final class LauncherView: UIView {
         gamesPage.append(SetItem(label: "Games folder", value: "Files \u{203A} ArmPlay \u{203A} ROMs", action: files))
         gamesPage.append(SetItem(label: "Game data folder", value: "Files \u{203A} ArmPlay \u{203A} Game Data", action: files))
         let scan: () -> Void = { [weak self] in guard let s = self else { return }; s.setGames(Library.scan()); s.setPageImg = nil; s.say("\(s.games.count) games found") }
-        gamesPage.append(SetItem(label: "Scan for games", value: "\(games.count) games", action: scan))
+        gamesPage.append(SetItem(label: "Scan for games", value: "\(games.count) games, tidied into ROMs", action: scan))
+        gamesPage.append(hd("Add games"))
+        gamesPage.append(SetItem(label: "Import games", value: "From Files or iCloud", action: { [weak self] in self?.settingsOpen = false; self?.onImport?() }))
+        gamesPage.append(SetItem(label: "Send from a computer", value: "Over Wi-Fi", action: { [weak self] in self?.settingsOpen = false; self?.onWifi?() }))
         gamesPage.append(hd("What shows"))
         gamesPage += soon(["Show hidden games", "Removed games"])
         gamesPage.append(hd("Emulators"))

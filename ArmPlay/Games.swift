@@ -33,8 +33,65 @@ enum Library {
         "3ds": ["3ds", "n3ds", "nintendo 3ds"], "wiiu": ["wii u", "wiiu"],
     ]
 
+    /// which console a file is for: its type, or for a type several consoles use (.iso) the folder it's in
+    private static func systemFor(_ rel: String, _ ext: String) -> SystemInfo? {
+        let cands = Systems.all.filter { $0.extensions.contains(ext) }
+        if cands.isEmpty { return nil }
+        let folders = rel.lowercased().split(separator: "/").dropLast().map { String($0) }
+        return cands.first(where: { c in (aliases[c.id] ?? [c.id]).contains(where: { folders.contains($0) }) }) ?? cands[0]
+    }
+
+    /// Games found outside ROMs/<console> are moved there (only moved: nothing is deleted or overwritten), and the folders they leave empty are removed.
+    @discardableResult
+    static func tidy() -> Int {
+        let fm = FileManager.default
+        guard let en = fm.enumerator(at: documents, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else { return 0 }
+        let base = documents.path
+        var moves: [(URL, URL)] = []
+        for case let url as URL in en {
+            let rel = url.path.hasPrefix(base) ? String(url.path.dropFirst(base.count + 1)) : url.lastPathComponent
+            if rel == "Game Data" || rel.hasPrefix("Game Data/") { en.skipDescendants(); continue }
+            if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true { continue }
+            let ext = url.pathExtension.lowercased()
+            if ext == "rpx" { continue }          // (a Wii U game is a whole folder: left as it is)
+            guard let sys = systemFor(rel, ext) else { continue }
+            let destDir = romsDir.appendingPathComponent(sys.title, isDirectory: true)
+            if rel.hasPrefix("ROMs/\(sys.title)/") { continue }
+            let dest = destDir.appendingPathComponent(url.lastPathComponent)
+            if fm.fileExists(atPath: dest.path) { continue }
+            moves.append((url, dest))
+        }
+        var done = 0
+        for (from, to) in moves {
+            try? fm.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
+            do { try fm.moveItem(at: from, to: to); done += 1 } catch { continue }
+            if from.pathExtension.lowercased() == "cue" {          // a disc's data files travel with its .cue
+                let dir = from.deletingLastPathComponent()
+                for f in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] where ["bin", "img", "sub", "ccd", "mdf", "mds"].contains((f as NSString).pathExtension.lowercased()) {
+                    let t = to.deletingLastPathComponent().appendingPathComponent(f)
+                    if !fm.fileExists(atPath: t.path) { try? fm.moveItem(at: dir.appendingPathComponent(f), to: t) }
+                }
+            }
+        }
+        // folders the games left empty (never ROMs or Game Data)
+        var dirs: [URL] = []
+        if let e2 = fm.enumerator(at: documents, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) {
+            for case let u as URL in e2 {
+                let rel = u.path.hasPrefix(base) ? String(u.path.dropFirst(base.count + 1)) : u.lastPathComponent
+                if rel == "ROMs" || rel == "Game Data" { e2.skipDescendants(); continue }
+                if (try? u.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true { dirs.append(u) }
+            }
+        }
+        for d in dirs.sorted(by: { $0.path.count > $1.path.count }) {
+            let left = ((try? fm.contentsOfDirectory(atPath: d.path)) ?? []).filter { $0 != ".DS_Store" }
+            if left.isEmpty { try? fm.removeItem(at: d) }
+        }
+        return done
+    }
+
     /// Every game file under Documents (not inside Game Data). A file type several consoles use (.iso) goes by the folder it's in.
     static func scan() -> [Game] {
+        tidy()
         let fm = FileManager.default
         guard let en = fm.enumerator(at: documents, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else { return [] }
         var out: [Game] = []

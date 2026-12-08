@@ -24,6 +24,8 @@ final class LauncherViewController: UIViewController {
             let path = Library.documents.path
             if let url = URL(string: "shareddocuments://" + path) { UIApplication.shared.open(url) }
         }
+        launcher.onImport = { [weak self] in self?.importGames() }
+        launcher.onWifi = { [weak self] in self?.wifiUpload() }
         Library.prepareFolders()
         launcher.playBoot()
         launcher.setGames(Library.scan())
@@ -76,4 +78,54 @@ final class LauncherViewController: UIViewController {
 struct LauncherRepresentable: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> LauncherViewController { LauncherViewController() }
     func updateUIViewController(_ vc: LauncherViewController, context: Context) {}
+
+    // MARK: adding games
+    private var wifi: WifiUpload?
+    private func wifiUpload() {
+        guard let ip = WifiUpload.address() else {
+            let a = UIAlertController(title: "Not on Wi-Fi", message: "Connect the iPhone to the same Wi-Fi as your computer first.", preferredStyle: .alert)
+            a.addAction(UIAlertAction(title: "OK", style: .default)); present(a, animated: true); return
+        }
+        let w = WifiUpload()
+        do { try w.start() } catch {
+            let a = UIAlertController(title: "Couldn't start", message: "\(error.localizedDescription)", preferredStyle: .alert)
+            a.addAction(UIAlertAction(title: "OK", style: .default)); present(a, animated: true); return
+        }
+        wifi = w
+        let address = "http://\(ip):\(WifiUpload.port)"
+        let a = UIAlertController(title: "Send games from a computer", message: "On a computer on the same Wi-Fi, open\n\(address)\nin a web browser, then pick your games. Keep this screen open until they finish.\n\n0 received", preferredStyle: .alert)
+        w.onChange = { [weak a] in a?.message = "On a computer on the same Wi-Fi, open\n\(address)\nin a web browser, then pick your games. Keep this screen open until they finish.\n\n\(w.received) received" }
+        a.addAction(UIAlertAction(title: "Done", style: .default) { [weak self] _ in
+            w.stop(); self?.wifi = nil; self?.launcher.setGames(Library.scan()); self?.launcher.refresh()
+        })
+        present(a, animated: true)
+    }
+
+    private func importGames() {
+        let pick = UIDocumentPickerViewController(forOpeningContentTypes: [.item, .folder])
+        pick.allowsMultipleSelection = true
+        pick.delegate = self
+        present(pick, animated: true)
+    }
+}
+
+extension LauncherViewController: UIDocumentPickerDelegate {
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        let a = UIAlertController(title: "Adding games", message: "Copying\u{2026}", preferredStyle: .alert)
+        present(a, animated: true)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let fm = FileManager.default
+            for u in urls {
+                let ok = u.startAccessingSecurityScopedResource()
+                let dest = Library.documents.appendingPathComponent(u.lastPathComponent)
+                if !fm.fileExists(atPath: dest.path) { try? fm.copyItem(at: u, to: dest) }
+                if ok { u.stopAccessingSecurityScopedResource() }
+            }
+            DispatchQueue.main.async { [weak self] in
+                self?.launcher.setGames(Library.scan())
+                self?.launcher.refresh()
+                a.dismiss(animated: true)
+            }
+        }
+    }
 }
