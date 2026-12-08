@@ -41,7 +41,7 @@ jobs:
           mkdir -p "$HOME/.appstoreconnect/private_keys"
           printf '%s\n' "$ASC_KEY_P8" > "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
           echo "KEY_PATH=$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8" >> "$GITHUB_ENV"
-      - name: Archive (unsigned: the real signing happens in the export step, which needs no registered devices)
+      - name: Archive (unsigned, because the signing happens in the export step)
         run: |
           set -o pipefail
           mkdir -p build
