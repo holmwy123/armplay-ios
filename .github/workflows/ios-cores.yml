@@ -1,0 +1,38 @@
+name: iOS cores
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        core: [quicknes, mgba]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build ${{ matrix.core }}
+        run: |
+          brew list cmake >/dev/null 2>&1 || brew install cmake
+          bash cores/scripts/build-${{ matrix.core }}.sh "$PWD/out"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core-${{ matrix.core }}
+          path: out
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: cores
+          pattern: core-*
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd cores && zip -qr ../cores-ios.zip . && cd ..
+          gh release delete cores-latest --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
+          gh release create cores-latest cores-ios.zip --repo "$GITHUB_REPOSITORY" --title "iOS cores" --notes "Core frameworks for the ArmPlay iPhone app"
