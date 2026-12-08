@@ -135,13 +135,13 @@ final class LauncherView: UIView {
         cardCache.removeAll(); setPageImg = nil; overlayImg = nil
         layoutLib()
     }
-    private var cardH: CGFloat { min(215 * u, min((H - barH - topH) * 0.64, H - barH - 8 * u - topH - 84 * u)) }
-    private var cardW: CGFloat { cardH * 2 / 3 }
+    private var cardH: CGFloat { min(215 * u, min((H - barH - topH) * 0.64, H - barH - 8 * u - topH - 84 * u)) * 0.84 }          // square cards, like Android's default (a bit smaller)
+    private var cardW: CGFloat { cardH }
     private let libCols = 5
     private var libGap: CGFloat { 22 * u }
     private var libSide: CGFloat { max(edge, 26 * u) }
     private var libCardW: CGFloat { (W - 2 * libSide - CGFloat(libCols - 1) * libGap) / CGFloat(libCols) }
-    private var libCardH: CGFloat { libCardW * 1.5 }
+    private var libCardH: CGFloat { libCardW }
     private var libX0: CGFloat { (W - (CGFloat(libCols) * libCardW + CGFloat(libCols - 1) * libGap)) / 2 }
     private var libRowH: CGFloat { libCardH + libGap + 24 * u }
     private var libHdrH: CGFloat { 38 * u }
@@ -491,7 +491,7 @@ final class LauncherView: UIView {
             let box = placeDrum(img, d, cw * k, ch * k, W / 2, cy, cw)
             homeCardRects[i] = box
             if i == homeSel && e > 0.5 {
-                accentRing(CGRect(x: W / 2 - cw * k / 2 - 2.6 * u, y: cy - ch * k / 2 - 2.6 * u, width: cw * k + 5.2 * u, height: ch * k + 5.2 * u), 10.6 * u, 3.2 * u)
+                accentRing(CGRect(x: box.minX - 2.6 * u, y: cy - ch * k / 2 - 2.6 * u, width: box.width + 5.2 * u, height: ch * k + 5.2 * u), 10.6 * u, 3.2 * u)
             }
         }
         // name + details above the selected card
@@ -724,31 +724,64 @@ final class LauncherView: UIView {
     private func openSettings() { snapBehind(); setPageImg = nil; settingsOpen = true; setY = 0; setVel = 0; kick() }
     private func closeSettings() { settingsOpen = false; kick() }
 
+    /// a person, solid: a round head over rounded shoulders (r = its half-height); the same shapes as on Android
+    private func person(_ cx: CGFloat, _ cy: CGFloat, _ r: CGFloat) {
+        UIColor.white.setFill()
+        UIBezierPath(ovalIn: CGRect(x: cx - r * 0.4, y: cy - r * 0.42 - r * 0.4, width: r * 0.8, height: r * 0.8)).fill()
+        let rf = CGRect(x: cx - r * 0.78, y: cy + r * 0.08, width: r * 1.56, height: r * 1.42)
+        let p = UIBezierPath()
+        p.move(to: CGPoint(x: cx - r * 0.78, y: cy + r * 0.95))
+        p.addLine(to: CGPoint(x: rf.minX, y: rf.midY))
+        let t = CGAffineTransform(translationX: rf.midX, y: rf.midY).scaledBy(x: rf.width / 2, y: rf.height / 2)
+        let arc = UIBezierPath(); arc.addArc(withCenter: .zero, radius: 1, startAngle: .pi, endAngle: 2 * .pi, clockwise: true); arc.apply(t)
+        p.append(arc)
+        p.addLine(to: CGPoint(x: cx + r * 0.78, y: cy + r * 0.95)); p.close()
+        p.fill()
+    }
+    private func evenOdd(_ build: (UIBezierPath) -> Void) { let p = UIBezierPath(); p.usesEvenOddFillRule = true; build(p); UIColor.white.setFill(); p.fill() }
+    private func rr(_ r: CGRect, _ rad: CGFloat) -> UIBezierPath { UIBezierPath(roundedRect: r, cornerRadius: rad) }
+    private func dot(_ x: CGFloat, _ y: CGFloat, _ r: CGFloat) -> UIBezierPath { UIBezierPath(ovalIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)) }
+
+    /// the Settings sections' icons: solid white shapes, drawn exactly as Android does (palette, cartridge, controller, two people, screen and phone, person)
     private func drawSetIcon(_ name: String, _ cx: CGFloat, _ cy: CGFloat, _ s: CGFloat) {
-        let c = ctx; c.saveGState(); UIColor.white.setStroke(); UIColor.white.setFill()
-        let lw = max(1.4, s * 0.1); c.setLineWidth(lw); c.setLineCap(.round); c.setLineJoin(.round)
-        let r = s / 2
+        let h = s / 2
         switch name {
         case "Appearance":
-            for (i, dx) in [-0.45, 0.0, 0.45].enumerated() { let x = cx + CGFloat(dx) * s; c.move(to: CGPoint(x: x, y: cy - r * 0.8)); c.addLine(to: CGPoint(x: x, y: cy + r * 0.8)); c.strokePath()
-                let ky = cy + CGFloat([-0.3, 0.3, -0.05][i]) * s; c.fillEllipse(in: CGRect(x: x - r * 0.28, y: ky - r * 0.28, width: r * 0.56, height: r * 0.56)) }
+            evenOdd { p in
+                p.append(dot(cx, cy, h * 0.95))
+                p.append(dot(cx - h * 0.4, cy - h * 0.28, h * 0.17)); p.append(dot(cx + h * 0.08, cy - h * 0.5, h * 0.17))
+                p.append(dot(cx + h * 0.5, cy - h * 0.08, h * 0.17)); p.append(dot(cx + h * 0.1, cy + h * 0.45, h * 0.22))
+            }
         case "Games":
-            let b = CGRect(x: cx - r, y: cy - r * 0.55, width: s, height: r * 1.1); c.addPath(UIBezierPath(roundedRect: b, cornerRadius: r * 0.5).cgPath); c.strokePath()
-            c.move(to: CGPoint(x: cx - r * 0.55, y: cy - r * 0.2)); c.addLine(to: CGPoint(x: cx - r * 0.55, y: cy + r * 0.2)); c.move(to: CGPoint(x: cx - r * 0.75, y: cy)); c.addLine(to: CGPoint(x: cx - r * 0.35, y: cy)); c.strokePath()
-            c.fillEllipse(in: CGRect(x: cx + r * 0.3, y: cy - r * 0.3, width: r * 0.22, height: r * 0.22)); c.fillEllipse(in: CGRect(x: cx + r * 0.55, y: cy, width: r * 0.22, height: r * 0.22))
+            evenOdd { p in
+                p.append(rr(CGRect(x: cx - h * 0.75, y: cy - h * 0.95, width: h * 1.5, height: h * 1.9), h * 0.16))
+                p.append(rr(CGRect(x: cx - h * 0.48, y: cy - h * 0.62, width: h * 0.96, height: h * 0.82), h * 0.06))
+                for k in -2...2 { p.append(UIBezierPath(rect: CGRect(x: cx + CGFloat(k) * h * 0.24 - h * 0.06, y: cy + h * 0.5, width: h * 0.12, height: h * 0.3))) }
+            }
         case "Play":
-            c.move(to: CGPoint(x: cx - r * 0.5, y: cy - r * 0.8)); c.addLine(to: CGPoint(x: cx + r * 0.8, y: cy)); c.addLine(to: CGPoint(x: cx - r * 0.5, y: cy + r * 0.8)); c.closePath(); c.strokePath()
+            evenOdd { p in
+                p.append(rr(CGRect(x: cx - h, y: cy - h * 0.55, width: 2 * h, height: h * 1.15), h * 0.55))
+                p.append(UIBezierPath(rect: CGRect(x: cx - h * 0.66, y: cy - h * 0.07, width: h * 0.44, height: h * 0.14)))
+                p.append(UIBezierPath(rect: CGRect(x: cx - h * 0.51, y: cy - h * 0.22, width: h * 0.14, height: h * 0.15)))
+                p.append(UIBezierPath(rect: CGRect(x: cx - h * 0.51, y: cy + h * 0.07, width: h * 0.14, height: h * 0.15)))
+                p.append(dot(cx + h * 0.36, cy - h * 0.12, h * 0.11)); p.append(dot(cx + h * 0.6, cy + h * 0.12, h * 0.11))
+            }
         case "Multiplayer":
-            for dx in [-0.5, 0.5] { let x = cx + CGFloat(dx) * r; c.strokeEllipse(in: CGRect(x: x - r * 0.28, y: cy - r * 0.75, width: r * 0.56, height: r * 0.56))
-                c.addArc(center: CGPoint(x: x, y: cy + r * 0.85), radius: r * 0.6, startAngle: .pi, endAngle: 0, clockwise: false); c.strokePath() }
+            person(cx + h * 0.38, cy - h * 0.12, h * 0.68)
+            person(cx - h * 0.3, cy + h * 0.02, h * 0.82)
         case "Devices":
-            c.addPath(UIBezierPath(roundedRect: CGRect(x: cx - r, y: cy - r * 0.7, width: s, height: r * 1.2), cornerRadius: r * 0.15).cgPath); c.strokePath()
-            c.move(to: CGPoint(x: cx - r * 0.5, y: cy + r * 0.85)); c.addLine(to: CGPoint(x: cx + r * 0.5, y: cy + r * 0.85)); c.strokePath()
-        default:
-            c.strokeEllipse(in: CGRect(x: cx - r * 0.35, y: cy - r * 0.9, width: r * 0.7, height: r * 0.7))
-            c.addArc(center: CGPoint(x: cx, y: cy + r * 0.95), radius: r * 0.8, startAngle: .pi, endAngle: 0, clockwise: false); c.strokePath()
+            evenOdd { p in
+                p.append(rr(CGRect(x: cx - h, y: cy - h * 0.75, width: h * 1.45, height: h * 1.05), h * 0.1))
+                p.append(UIBezierPath(rect: CGRect(x: cx - h * 0.84, y: cy - h * 0.6, width: h * 1.13, height: h * 0.75)))
+            }
+            UIColor.white.setFill()
+            UIBezierPath(rect: CGRect(x: cx - h * 0.45, y: cy + h * 0.3, width: h * 0.35, height: h * 0.3)).fill()
+            rr(CGRect(x: cx - h * 0.7, y: cy + h * 0.6, width: h * 0.85, height: h * 0.15), h * 0.07).fill()
+            let ph = CGRect(x: cx + h * 0.42, y: cy - h * 0.38, width: h * 0.6, height: h * 1.26)
+            argb(0xFF16181F).setFill(); rr(ph.insetBy(dx: -h * 0.1, dy: -h * 0.1), h * 0.2).fill()
+            UIColor.white.setFill(); rr(ph, h * 0.14).fill()
+        default: person(cx, cy + h * 0.02, h)
         }
-        c.restoreGState()
     }
 
     private func drawSettings() {
