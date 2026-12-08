@@ -1,9 +1,7 @@
 # Builds an unsigned ArmPlay-unsigned.ipa on a GitHub-hosted Mac (no Apple keys needed). Install it on the iPhone with
-# Sideloadly / AltStore / SideStore. Runs on every push to main and by hand (Actions > iOS sideload build > Run workflow).
+# Sideloadly / AltStore / SideStore. Runs only by hand now (Actions > iOS sideload build > Run workflow).
 name: iOS sideload build
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 jobs:
   build:
