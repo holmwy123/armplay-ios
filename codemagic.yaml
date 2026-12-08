@@ -1,0 +1,81 @@
+# Two ways to get ArmPlay onto the iPhone, both on Codemagic's cloud Macs (no Mac of our own):
+#  1. armplay-testflight: every push to main -> signed build -> TestFlight (for the App Store route)
+#  2. armplay-sideload: started by hand (or on branch "sideload") -> an unsigned .ipa to install with SideStore / AltStore.
+#     Faster to test, and SideStore can turn JIT on so we can compare with and without it.
+workflows:
+  armplay-testflight:
+    name: ArmPlay iOS to TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    integrations:
+      app_store_connect: Brifli Codemagic          # the name of the App Store Connect key in Codemagic (same key as Brifli, or make a new one and rename it here)
+    environment:
+      xcode: latest
+      vars:
+        BUNDLE_ID: "com.armplay.ios"
+        XCODE_PROJECT: "ArmPlay.xcodeproj"
+        XCODE_SCHEME: "ArmPlay"
+        # App Store Connect > your app > App Information > Apple ID. Leave as is until the app exists there.
+        APP_STORE_APPLE_ID: "0"
+    triggering:
+      events: [push]
+      branch_patterns:
+        - pattern: main
+          include: true
+    scripts:
+      - name: Make the Xcode project
+        script: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Set up signing
+        script: |
+          keychain initialize
+          app-store-connect fetch-signing-files "$BUNDLE_ID" --type IOS_APP_STORE --create
+          keychain add-certificates
+          xcode-project use-profiles
+      - name: Pick the next build number
+        script: |
+          LATEST=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID" 2>/dev/null || echo 0)
+          case "$LATEST" in ''|*[!0-9]*) LATEST=0 ;; esac
+          echo "BUILD_NUMBER=$((LATEST + 1))" >> $CM_ENV
+      - name: Build the app
+        script: |
+          xcode-project build-ipa --project "$XCODE_PROJECT" --scheme "$XCODE_SCHEME" \
+            --archive-flags="CURRENT_PROJECT_VERSION=$BUILD_NUMBER"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true
+
+  armplay-sideload:
+    name: ArmPlay iOS unsigned .ipa (SideStore)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+    triggering:
+      events: [push]
+      branch_patterns:
+        - pattern: sideload
+          include: true
+    scripts:
+      - name: Make the Xcode project
+        script: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build without signing
+        script: |
+          xcodebuild -project ArmPlay.xcodeproj -scheme ArmPlay -configuration Release \
+            -sdk iphoneos -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" | tee build/xcodebuild.log
+      - name: Pack the .ipa
+        script: |
+          mkdir -p build/ipa/Payload
+          cp -R build/dd/Build/Products/Release-iphoneos/ArmPlay.app build/ipa/Payload/
+          (cd build/ipa && zip -qr ../ArmPlay-unsigned.ipa Payload)
+    artifacts:
+      - build/ArmPlay-unsigned.ipa
+      - build/xcodebuild.log
