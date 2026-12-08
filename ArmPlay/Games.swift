@@ -14,25 +14,41 @@ enum Library {
     static var romsDir: URL { documents.appendingPathComponent("ROMs", isDirectory: true) }
     /// saves, BIOS and the like: Game Data/<console>/ (named like the console's ROMs folder, as on Android)
     static func dataDir(_ systemId: String) -> URL { documents.appendingPathComponent("Game Data/\(Systems.byId(systemId)?.title ?? systemId)", isDirectory: true) }
+    /// games taken out as duplicates wait here a week before they're really removed
+    static var removedDir: URL { documents.appendingPathComponent("Removed duplicates", isDirectory: true) }
 
-    /// makes ROMs/<console> and Game Data/<console> for every console, so they're there to drop files into
+    /// makes just the two main folders. A console's folder is only made when a game for it arrives (nothing empty is left lying about).
     static func prepareFolders() {
         let fm = FileManager.default
-        for s in Systems.all {
-            try? fm.createDirectory(at: romsDir.appendingPathComponent(s.title, isDirectory: true), withIntermediateDirectories: true)
-            try? fm.createDirectory(at: dataDir(s.id), withIntermediateDirectories: true)
-        }
+        try? fm.createDirectory(at: romsDir, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: documents.appendingPathComponent("Game Data", isDirectory: true), withIntermediateDirectories: true)
     }
 
-    /// which console a file is for: its type, or for a type several consoles use (.iso) the folder it's in
+    /// a path relative to Documents, whatever way the system spells the folder (/var or /private/var)
+    private static func rel(_ url: URL) -> String {
+        let base = documents.resolvingSymlinksInPath().path
+        let p = url.resolvingSymlinksInPath().path
+        return p.hasPrefix(base + "/") ? String(p.dropFirst(base.count + 1)) : p
+    }
+    private static func isSkipped(_ rel: String) -> Bool {
+        rel == "Game Data" || rel.hasPrefix("Game Data/") || rel == "Removed duplicates" || rel.hasPrefix("Removed duplicates/")
+    }
+    /// the very same file on disk (not just the same name)?
+    private static func sameFile(_ a: URL, _ b: URL) -> Bool {
+        if a.resolvingSymlinksInPath().standardizedFileURL.path == b.resolvingSymlinksInPath().standardizedFileURL.path { return true }
+        let ia = try? a.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier as? NSObject
+        let ib = try? b.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier as? NSObject
+        if let x = ia, let y = ib, x.isEqual(y) { return true }
+        return false
+    }
+    private static func size(_ u: URL) -> Int64 { Int64((try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? -1) }
+
     /// is a file with this name and exactly this size already in ArmPlay's folder? (then it isn't copied again)
     static func hasCopy(_ name: String, _ size: Int64) -> Bool {
         let fm = FileManager.default
         guard let en = fm.enumerator(at: documents, includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey], options: [.skipsHiddenFiles]) else { return false }
-        let base = documents.path
         for case let url as URL in en {
-            let rel = url.path.hasPrefix(base) ? String(url.path.dropFirst(base.count + 1)) : url.lastPathComponent
-            if rel == "Game Data" || rel.hasPrefix("Game Data/") { en.skipDescendants(); continue }
+            if isSkipped(rel(url)) { en.skipDescendants(); continue }
             if url.lastPathComponent != name { continue }
             let v = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey])
             if v?.isDirectory == true { continue }
@@ -42,6 +58,7 @@ enum Library {
     }
 
     private static let generic: Set<String> = ["zip", "7z", "bin", "gz", "img", "m3u", "ecm"]          // (file types too common to guess: only a console's folder name decides)
+    /// which console a file is for: its type, or for a type several consoles use (.iso) the folder it's in
     private static func systemFor(_ rel: String, _ ext: String) -> SystemInfo? {
         let cands = Systems.all.filter { $0.extensions.contains(ext) }
         if cands.isEmpty { return nil }
@@ -51,28 +68,27 @@ enum Library {
         return generic.contains(ext) ? nil : cands[0]
     }
 
-    /// Games found outside ROMs/<console> are moved there (only moved: nothing is deleted or overwritten), and the folders they leave empty are removed.
+    /// Games found outside ROMs/<console> are MOVED there. A game is only ever taken out if the very same game (same name, same size) is already
+    /// in ROMs as a different file; it then waits a week in "Removed duplicates" before it's really deleted. A game in its console's ROMs folder is never touched.
     @discardableResult
     static func tidy() -> Int {
         let fm = FileManager.default
-        guard let en = fm.enumerator(at: documents, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else { return 0 }
-        let base = documents.path
+        guard let en = fm.enumerator(at: documents, includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey], options: [.skipsHiddenFiles]) else { return 0 }
         var moves: [(URL, URL)] = []
         var dupes: [URL] = []
         for case let url as URL in en {
-            let rel = url.path.hasPrefix(base) ? String(url.path.dropFirst(base.count + 1)) : url.lastPathComponent
-            if rel == "Game Data" || rel.hasPrefix("Game Data/") { en.skipDescendants(); continue }
+            let r = rel(url)
+            if isSkipped(r) { en.skipDescendants(); continue }
             if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true { continue }
             let ext = url.pathExtension.lowercased()
             if ext == "rpx" { continue }          // (a Wii U game is a whole folder: left as it is)
-            guard let sys = systemFor(rel, ext) else { continue }
-            let destDir = romsDir.appendingPathComponent(sys.title, isDirectory: true)
-            if rel.hasPrefix("ROMs/\(sys.title)/") { continue }
-            let dest = destDir.appendingPathComponent(url.lastPathComponent)
+            guard let sys = systemFor(r, ext) else { continue }
+            if r.hasPrefix("ROMs/\(sys.title)/") { continue }          // (already in its console's folder: left exactly as it is)
+            let dest = romsDir.appendingPathComponent(sys.title, isDirectory: true).appendingPathComponent(url.lastPathComponent)
+            if sameFile(url, dest) { continue }
             if fm.fileExists(atPath: dest.path) {
-                // the same game is already there: if it is exactly the same size, this extra copy is removed (a different size is kept, it may be another version)
-                let a = (try? fm.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? -1, b = (try? fm.attributesOfItem(atPath: dest.path)[.size] as? Int64) ?? -2
-                if a == b && a >= 0 { dupes.append(url) }
+                let a = size(url), b = size(dest)
+                if a >= 0 && a == b { dupes.append(url) }          // exactly the same size and name: this is an extra copy of what's in ROMs
                 continue
             }
             moves.append((url, dest))
@@ -89,57 +105,63 @@ enum Library {
                 }
             }
         }
-        for d in dupes { try? fm.removeItem(at: d) }
-        // the same game twice inside ROMs (same name, same size, same console): one is kept, the one straight in its console's folder
-        if let e3 = fm.enumerator(at: documents, includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey], options: [.skipsHiddenFiles]) {
-            var seen: [String: URL] = [:]
-            var extra: [URL] = []
-            for case let u as URL in e3 {
-                let rel = u.path.hasPrefix(base) ? String(u.path.dropFirst(base.count + 1)) : u.lastPathComponent
-                if rel == "Game Data" || rel.hasPrefix("Game Data/") { e3.skipDescendants(); continue }
-                let v = try? u.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey])
-                if v?.isDirectory == true { continue }
-                let ext = u.pathExtension.lowercased()
-                guard ext != "rpx", let sys = systemFor(rel, ext) else { continue }
-                let key = "\(sys.id)|\(u.lastPathComponent)|\(v?.fileSize ?? -1)"
-                if let first = seen[key] {
-                    let direct = romsDir.appendingPathComponent(sys.title).appendingPathComponent(u.lastPathComponent).path
-                    if u.path == direct { extra.append(first); seen[key] = u } else { extra.append(u) }
-                } else { seen[key] = u }
-            }
-            for d in extra { try? fm.removeItem(at: d) }
+        removeCopies(dupes)
+        purgeRemoved()
+        removeEmptyFolders()
+        return done
+    }
+
+    /// extra copies wait in Removed duplicates/<day> for a week, then they're deleted
+    private static func removeCopies(_ list: [URL]) {
+        guard !list.isEmpty else { return }
+        let fm = FileManager.default
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
+        let day = removedDir.appendingPathComponent(f.string(from: Date()), isDirectory: true)
+        try? fm.createDirectory(at: day, withIntermediateDirectories: true)
+        for u in list {
+            var t = day.appendingPathComponent(u.lastPathComponent); var n = 2
+            while fm.fileExists(atPath: t.path) { t = day.appendingPathComponent("\(n) " + u.lastPathComponent); n += 1 }
+            try? fm.moveItem(at: u, to: t)
         }
-        // folders the games left empty (never ROMs or Game Data)
+    }
+    private static func purgeRemoved() {
+        let fm = FileManager.default
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
+        for name in (try? fm.contentsOfDirectory(atPath: removedDir.path)) ?? [] {
+            if let d = f.date(from: name), Date().timeIntervalSince(d) > 7 * 86400 { try? fm.removeItem(at: removedDir.appendingPathComponent(name)) }
+        }
+        if ((try? fm.contentsOfDirectory(atPath: removedDir.path)) ?? ["x"]).isEmpty { try? fm.removeItem(at: removedDir) }
+    }
+    /// folders with nothing in them (a console's folder before any game arrived, or after its games were moved): removed. Never ROMs or Game Data themselves.
+    private static func removeEmptyFolders() {
+        let fm = FileManager.default
         var dirs: [URL] = []
-        if let e2 = fm.enumerator(at: documents, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) {
-            for case let u as URL in e2 {
-                let rel = u.path.hasPrefix(base) ? String(u.path.dropFirst(base.count + 1)) : u.lastPathComponent
-                if rel == "ROMs" || rel == "Game Data" { e2.skipDescendants(); continue }
+        if let e = fm.enumerator(at: documents, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) {
+            for case let u as URL in e {
+                let r = rel(u)
+                if r == "ROMs" || r == "Game Data" || r == "Removed duplicates" || r.hasPrefix("Removed duplicates/") { continue }
                 if (try? u.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true { dirs.append(u) }
             }
         }
         for d in dirs.sorted(by: { $0.path.count > $1.path.count }) {
-            let left = ((try? fm.contentsOfDirectory(atPath: d.path)) ?? []).filter { $0 != ".DS_Store" }
-            if left.isEmpty { try? fm.removeItem(at: d) }
+            let left = ((try? fm.contentsOfDirectory(atPath: d.path)) ?? ["x"]).filter { $0 != ".DS_Store" }
+            if left.isEmpty { try? fm.removeItem(at: d) }          // (only ever an empty folder)
         }
-        return done
     }
 
-    /// Every game file under Documents (not inside Game Data). A file type several consoles use (.iso) goes by the folder it's in.
+    /// Every game file under ROMs.
     static func scan() -> [Game] {
         tidy()
         let fm = FileManager.default
-        // only the ROMs folder is read: a game left outside it is moved in (or removed if it's already there) by tidy() just above
+        // only the ROMs folder is read: a game left outside it is moved in by tidy() just above
         guard let en = fm.enumerator(at: romsDir, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else { return [] }
         var out: [Game] = []
-        let base = documents.path
         for case let url as URL in en {
-            let rel = url.path.hasPrefix(base) ? String(url.path.dropFirst(base.count + 1)) : url.lastPathComponent
-            if rel.hasPrefix("Game Data") { en.skipDescendants(); continue }
+            let r = rel(url)
             if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true { continue }
             let ext = url.pathExtension.lowercased()
-            guard let sys = systemFor(rel, ext) else { continue }
-            out.append(Game(id: rel, title: url.deletingPathExtension().lastPathComponent, systemId: sys.id, url: url))
+            guard let sys = systemFor(r, ext) else { continue }
+            out.append(Game(id: r, title: url.deletingPathExtension().lastPathComponent, systemId: sys.id, url: url))
         }
         return out.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
     }
