@@ -18,6 +18,11 @@ targets:
     platform: iOS
     sources:
       - path: ArmPlay
+    entitlements:
+      path: ArmPlay/ArmPlay.entitlements
+      properties:
+        com.apple.developer.kernel.increased-memory-limit: true
+        com.apple.developer.kernel.extended-virtual-addressing: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.armplay.ios
