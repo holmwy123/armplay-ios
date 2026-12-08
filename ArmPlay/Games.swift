@@ -24,37 +24,15 @@ enum Library {
         }
     }
 
-    /// folder names that mean a console (lower case), for a file type several consoles use (.iso)
-    private static let aliases: [String: [String]] = [
-        "nes": ["nes", "famicom", "nintendo entertainment system"], "snes": ["snes", "super nintendo", "super nes", "sfc"],
-        "gba": ["game boy advance", "gba"], "gbc": ["game boy color", "gbc"], "gb": ["game boy", "gb"], "n64": ["n64", "nintendo 64"], "ds": ["ds", "nds", "nintendo ds"],
-        "psx": ["ps1", "psx", "playstation", "playstation 1"], "psp": ["psp", "playstation portable"],
-        "gc": ["gamecube", "gc", "ngc", "nintendo gamecube"], "wii": ["wii", "nintendo wii"],
-        "3ds": ["3ds", "n3ds", "nintendo 3ds"], "wiiu": ["wii u", "wiiu"],
-    ]
-
-    /// is a file with this name and exactly this size already in ArmPlay's folder? (then it isn't copied again)
-    static func hasCopy(_ name: String, _ size: Int64) -> Bool {
-        let fm = FileManager.default
-        guard let en = fm.enumerator(at: documents, includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey], options: [.skipsHiddenFiles]) else { return false }
-        let base = documents.path
-        for case let url as URL in en {
-            let rel = url.path.hasPrefix(base) ? String(url.path.dropFirst(base.count + 1)) : url.lastPathComponent
-            if rel == "Game Data" || rel.hasPrefix("Game Data/") { en.skipDescendants(); continue }
-            if url.lastPathComponent != name { continue }
-            let v = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey])
-            if v?.isDirectory == true { continue }
-            if Int64(v?.fileSize ?? -1) == size { return true }
-        }
-        return false
-    }
-
     /// which console a file is for: its type, or for a type several consoles use (.iso) the folder it's in
+    private static let generic: Set<String> = ["zip", "7z", "bin", "gz", "img", "m3u", "ecm"]          // (file types too common to guess: only a console's folder name decides)
     private static func systemFor(_ rel: String, _ ext: String) -> SystemInfo? {
         let cands = Systems.all.filter { $0.extensions.contains(ext) }
         if cands.isEmpty { return nil }
         let folders = rel.lowercased().split(separator: "/").dropLast().map { String($0) }
-        return cands.first(where: { c in (aliases[c.id] ?? [c.id]).contains(where: { folders.contains($0) }) }) ?? cands[0]
+        let byFolder = cands.first(where: { c in (c.folders + [c.title.lowercased()]).contains(where: { folders.contains($0) }) })
+        if let f = byFolder { return f }
+        return generic.contains(ext) ? nil : cands[0]
     }
 
     /// Games found outside ROMs/<console> are moved there (only moved: nothing is deleted or overwritten), and the folders they leave empty are removed.
@@ -117,10 +95,7 @@ enum Library {
             if rel.hasPrefix("Game Data") { en.skipDescendants(); continue }
             if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true { continue }
             let ext = url.pathExtension.lowercased()
-            let cands = Systems.all.filter { $0.extensions.contains(ext) }
-            if cands.isEmpty { continue }
-            let folders = rel.lowercased().split(separator: "/").dropLast().map { String($0) }
-            let sys = cands.first(where: { c in (aliases[c.id] ?? [c.id]).contains(where: { folders.contains($0) }) }) ?? cands[0]
+            guard let sys = systemFor(rel, ext) else { continue }
             out.append(Game(id: rel, title: url.deletingPathExtension().lastPathComponent, systemId: sys.id, url: url))
         }
         return out.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
