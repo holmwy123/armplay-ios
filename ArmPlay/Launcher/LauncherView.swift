@@ -598,30 +598,67 @@ final class LauncherView: UIView {
     private func soon(_ names: [String]) -> [SetItem] { names.map { SetItem(label: $0, sub: "Not on iPhone yet") } }
     private func ver() -> String { (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "" }
     private var setCats: [(String, [SetItem])] {
-        let sortNames = ["A\u{2013}Z", "Console", "Recent"]
+        let sortNames: [String] = ["A\u{2013}Z", "Console", "Recent"]
         let built = Systems.all.filter { $0.core != nil }.count
-        return [
-            ("Appearance", [hd("Home")] + soon(["Home layout", "Card shape"]) + [hd("Library"),
-                SetItem(label: "Library sort", value: sortNames[min(sortMode, 2)], action: { [weak self] in self?.pickSort() })]
-                + soon(["Library style", "Shelf look"]) + [hd("Box art")] + soon(["Cover style", "Get all box art again", "Retry missing box art"])),
-            ("Games", [hd("Folders"),
-                SetItem(label: "Games folder", value: "Files \u{203A} ArmPlay \u{203A} ROMs", action: { [weak self] in self?.onOpenFiles?() }),
-                SetItem(label: "Game data folder", value: "Files \u{203A} ArmPlay \u{203A} Game Data", action: { [weak self] in self?.onOpenFiles?() }),
-                SetItem(label: "Scan for games", value: "\(games.count) games", action: { [weak self] in guard let s = self else { return }; s.setGames(Library.scan()); s.say("\(s.games.count) games found") }),
-                hd("What shows")] + soon(["Show hidden games", "Removed games"]) + [hd("Emulators"),
-                SetItem(label: "Emulators", value: "\(built) of \(Systems.all.count) built in", action: { [weak self] in
-                    self?.onPickList?("Emulators", Systems.all.map { "\($0.title): \($0.core ?? "not built in yet")" }) { _ in } })]
-                + soon(["Open games without asking", "Run & jump buttons"]) + [hd("Game records")] + soon(["Save game records", "Clear game records"])),
-            ("Play", [hd("Controller")] + soon(["Rumble", "Controller shortcuts", "Screenshot"]) + [hd("Over your games")] + soon(["Quick menu", "Performance display", "Volume"])),
-            ("Multiplayer", [hd("Party")] + soon(["Party", "Join a party"]) + [hd("PalPass")] + soon(["PalPass", "PalPass friends", "Challenges"]) + [hd("Discord")] + soon(["Discord", "Share ArmPlay"])
-                + [hd("If something\u{2019}s wrong"), SetItem(label: "Party log", value: "Show the log", action: { [weak self] in self?.onOpenLog?() })]),
-            ("Devices", [hd("My PC")] + soon(["My PC (Moonlight)", "My PC picture"]) + [hd("Remote")] + soon(["Phone as remote"])),
-            ("Profile", [hd("RetroAchievements")] + soon(["RetroAchievements username", "RetroAchievements key"]) + [hd("Backup")] + soon(["Back up settings and art", "Restore from backup"])
-                + [hd("Fix a problem"), SetItem(label: "Your phone", value: Device.summary),
-                   SetItem(label: "Log", value: "Show the log", action: { [weak self] in self?.onOpenLog?() }),
-                   hd("About"), SetItem(label: "ArmPlay " + ver(), sub: "\(games.count) games \u{2022} Files \u{203A} ArmPlay"),
-                   SetItem(label: "Play the start-up logo", action: { [weak self] in self?.settingsOpen = false; self?.playBoot() })]),
-        ]
+        let files: () -> Void = { [weak self] in self?.onOpenFiles?() }
+        let log: () -> Void = { [weak self] in self?.onOpenLog?() }
+
+        var appearance: [SetItem] = [hd("Home")]
+        appearance += soon(["Home layout", "Card shape"])
+        appearance.append(hd("Library"))
+        appearance.append(SetItem(label: "Library sort", value: sortNames[min(sortMode, 2)], action: { [weak self] in self?.pickSort() }))
+        appearance += soon(["Library style", "Shelf look"])
+        appearance.append(hd("Box art"))
+        appearance += soon(["Cover style", "Get all box art again", "Retry missing box art"])
+
+        var gamesPage: [SetItem] = [hd("Folders")]
+        gamesPage.append(SetItem(label: "Games folder", value: "Files \u{203A} ArmPlay \u{203A} ROMs", action: files))
+        gamesPage.append(SetItem(label: "Game data folder", value: "Files \u{203A} ArmPlay \u{203A} Game Data", action: files))
+        let scan: () -> Void = { [weak self] in guard let s = self else { return }; s.setGames(Library.scan()); s.say("\(s.games.count) games found") }
+        gamesPage.append(SetItem(label: "Scan for games", value: "\(games.count) games", action: scan))
+        gamesPage.append(hd("What shows"))
+        gamesPage += soon(["Show hidden games", "Removed games"])
+        gamesPage.append(hd("Emulators"))
+        let emuList: () -> Void = { [weak self] in
+            let names: [String] = Systems.all.map { s in "\(s.title): \(s.core ?? "not built in yet")" }
+            self?.onPickList?("Emulators", names) { _ in }
+        }
+        gamesPage.append(SetItem(label: "Emulators", value: "\(built) of \(Systems.all.count) built in", action: emuList))
+        gamesPage += soon(["Open games without asking", "Run & jump buttons"])
+        gamesPage.append(hd("Game records"))
+        gamesPage += soon(["Save game records", "Clear game records"])
+
+        var play: [SetItem] = [hd("Controller")]
+        play += soon(["Rumble", "Controller shortcuts", "Screenshot"])
+        play.append(hd("Over your games"))
+        play += soon(["Quick menu", "Performance display", "Volume"])
+
+        var multi: [SetItem] = [hd("Party")]
+        multi += soon(["Party", "Join a party"])
+        multi.append(hd("PalPass"))
+        multi += soon(["PalPass", "PalPass friends", "Challenges"])
+        multi.append(hd("Discord"))
+        multi += soon(["Discord", "Share ArmPlay"])
+        multi.append(hd("If something\u{2019}s wrong"))
+        multi.append(SetItem(label: "Party log", value: "Show the log", action: log))
+
+        var devices: [SetItem] = [hd("My PC")]
+        devices += soon(["My PC (Moonlight)", "My PC picture"])
+        devices.append(hd("Remote"))
+        devices += soon(["Phone as remote"])
+
+        var profile: [SetItem] = [hd("RetroAchievements")]
+        profile += soon(["RetroAchievements username", "RetroAchievements key"])
+        profile.append(hd("Backup"))
+        profile += soon(["Back up settings and art", "Restore from backup"])
+        profile.append(hd("Fix a problem"))
+        profile.append(SetItem(label: "Your phone", value: Device.summary))
+        profile.append(SetItem(label: "Log", value: "Show the log", action: log))
+        profile.append(hd("About"))
+        profile.append(SetItem(label: "ArmPlay " + ver(), sub: "\(games.count) games \u{2022} Files \u{203A} ArmPlay"))
+        profile.append(SetItem(label: "Play the start-up logo", action: { [weak self] in self?.settingsOpen = false; self?.playBoot() }))
+
+        return [("Appearance", appearance), ("Games", gamesPage), ("Play", play), ("Multiplayer", multi), ("Devices", devices), ("Profile", profile)]
     }
     private func say(_ s: String) { toast = s; toastUntil = CACurrentMediaTime() + 2.2; kick() }
 
