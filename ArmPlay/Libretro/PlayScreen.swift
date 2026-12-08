@@ -33,7 +33,7 @@ final class PlayViewController: UIViewController {
         close.contentEdgeInsets = UIEdgeInsets(top: 6, left: 14, bottom: 6, right: 14)
         close.addTarget(self, action: #selector(leave), for: .touchUpInside)
         view.addSubview(close)
-        pad.onChange = { [weak self] mask in self?.host?.touchMask = mask }
+        pad.onChange = { [weak self] held in self?.host?.touchMask = held }
         startGame()
     }
 
@@ -78,7 +78,7 @@ final class TouchPadView: UIView {
     private struct Key { let id: UInt32; let label: String; var rect: CGRect }
     private var keys: [Key] = []
     private var down: [ObjectIdentifier: UInt32] = [:]
-    private var mask: UInt32 = 0
+    private var held: UInt32 = 0
 
     override init(frame: CGRect) { super.init(frame: frame); isMultipleTouchEnabled = true; backgroundColor = .clear }
     required init?(coder: NSCoder) { fatalError() }
@@ -109,7 +109,7 @@ final class TouchPadView: UIView {
     override func draw(_ rect: CGRect) {
         guard let c = UIGraphicsGetCurrentContext() else { return }
         for k in keys {
-            let on = mask & (1 << k.id) != 0
+            let on = held & (1 << k.id) != 0
             c.setFillColor(UIColor(white: 1, alpha: on ? 0.38 : 0.16).cgColor)
             let path = UIBezierPath(roundedRect: k.rect, cornerRadius: min(k.rect.width, k.rect.height) / 2)
             c.addPath(path.cgPath); c.fillPath()
@@ -139,7 +139,7 @@ final class TouchPadView: UIView {
         }
         var m: UInt32 = 0
         for v in down.values { m |= 1 << v }
-        if m != mask { mask = m; onChange?(m); setNeedsDisplay() }
+        if m != held { held = m; onChange?(m); setNeedsDisplay() }
     }
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { refresh(touches, ended: false) }
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { refresh(touches, ended: false) }
