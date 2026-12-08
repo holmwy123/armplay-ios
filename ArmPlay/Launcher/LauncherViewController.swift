@@ -73,11 +73,6 @@ final class LauncherViewController: UIViewController {
         a.popoverPresentationController?.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
         present(a, animated: true)
     }
-}
-
-struct LauncherRepresentable: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> LauncherViewController { LauncherViewController() }
-    func updateUIViewController(_ vc: LauncherViewController, context: Context) {}
 
     // MARK: adding games
     private var wifi: WifiUpload?
@@ -108,6 +103,12 @@ struct LauncherRepresentable: UIViewControllerRepresentable {
         present(pick, animated: true)
     }
 }
+
+struct LauncherRepresentable: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> LauncherViewController { LauncherViewController() }
+    func updateUIViewController(_ vc: LauncherViewController, context: Context) {}
+}
+
 
 extension LauncherViewController: UIDocumentPickerDelegate {
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
