@@ -153,16 +153,16 @@ final class WifiUpload {
         document.getElementById('dir').onchange=e=>{add([...e.target.files].map(f=>({f,name:f.webkitRelativePath||f.name})));e.target.value=''};
         z.ondragover=e=>{e.preventDefault();z.classList.add('over')};z.ondragleave=()=>z.classList.remove('over');
         z.ondrop=async e=>{e.preventDefault();z.classList.remove('over');const out=[];const items=[...e.dataTransfer.items].map(i=>i.webkitGetAsEntry&&i.webkitGetAsEntry());
-          async function walk(en){if(!en)return;if(en.isFile){await new Promise(r=>en.file(f=>{out.push({f,name:en.fullPath.replace(/^\//,'')});r()}))}
+          async function walk(en){if(!en)return;if(en.isFile){await new Promise(r=>en.file(f=>{out.push({f,name:en.fullPath.replace(/^\\//,'')});r()}))}
             else{const rd=en.createReader();let all=[];while(true){const b=await new Promise(r=>rd.readEntries(r));if(!b.length)break;all=all.concat(b)}for(const c of all)await walk(c)}}
           for(const en of items)await walk(en);add(out)};
         function add(list){for(const it of list){total++;const row=document.createElement('div');row.className='row';row.innerHTML='<span></span><div class=bar><i></i></div>';row.firstChild.textContent=it.name;log.prepend(row);
           queue=queue.then(()=>one(it,row))}upd()}
         async function one(it,row){const sys=document.getElementById('sys').value;const bar=row.querySelector('i'),label=row.firstChild;
-          try{const h=await fetch('/have?name='+encodeURIComponent(it.name)+'&size='+it.f.size);if((await h.text())==='yes'){skipped++;bar.style.width='100%';label.textContent=it.name+'  \u2014 already on the phone, not copied';label.className='skip';upd();return}}catch(e){}
+          try{const h=await fetch('/have?name='+encodeURIComponent(it.name)+'&size='+it.f.size);if((await h.text())==='yes'){skipped++;bar.style.width='100%';label.textContent=it.name+'  \\u2014 already on the phone, not copied';label.className='skip';upd();return}}catch(e){}
           await new Promise(res=>{const x=new XMLHttpRequest();x.open('PUT','/up?name='+encodeURIComponent(it.name)+'&sys='+encodeURIComponent(sys));
             x.upload.onprogress=e=>{bar.style.width=(100*e.loaded/e.total)+'%'};
-            x.onload=()=>{if(x.status==200){sent++;bar.style.width='100%';label.textContent=it.name+'  \u2713 sent';label.className='ok'}else{failed++;label.textContent=it.name+'  failed';label.className='bad'}upd();res()};
+            x.onload=()=>{if(x.status==200){sent++;bar.style.width='100%';label.textContent=it.name+'  \\u2713 sent';label.className='ok'}else{failed++;label.textContent=it.name+'  failed';label.className='bad'}upd();res()};
             x.onerror=()=>{failed++;label.textContent=it.name+'  failed';label.className='bad';upd();res()};x.send(it.f)})}
         </script></main></body></html>
         """
