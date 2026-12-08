@@ -16,7 +16,7 @@ workflows:
         XCODE_PROJECT: "ArmPlay.xcodeproj"
         XCODE_SCHEME: "ArmPlay"
         # App Store Connect > your app > App Information > Apple ID. Leave as is until the app exists there.
-        APP_STORE_APPLE_ID: "0"
+        APP_STORE_APPLE_ID: "6844696000"
     triggering:
       events: [push]
       branch_patterns:
