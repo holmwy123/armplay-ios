@@ -29,6 +29,15 @@ jobs:
           for n in ASC_KEY_ID ASC_ISSUER_ID TEAM_ID ASC_KEY_P8; do
             if [ -z "${!n}" ]; then echo "Missing secret for $n (see the comment at the top of this workflow)"; exit 1; fi
           done
+      - name: Use the newest Xcode (App Store Connect only takes apps built with Xcode 26 or later)
+        run: |
+          set -e
+          ls -d /Applications/Xcode*.app || true
+          NEWEST=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sed 's|.*/Xcode_||;s|\.app||' | sort -V | tail -1)
+          echo "Newest Xcode on this runner: $NEWEST"
+          MAJOR=${NEWEST%%.*}
+          if [ -z "$NEWEST" ] || [ "$MAJOR" -lt 26 ]; then echo "No Xcode 26 or later on this runner (newest: $NEWEST). Try runs-on: macos-26."; exit 1; fi
+          sudo xcode-select -s "/Applications/Xcode_$NEWEST.app"
       - name: Xcode project
         run: |
           xcodebuild -version
