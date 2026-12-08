@@ -24,6 +24,8 @@ final class LauncherViewController: UIViewController {
             let path = Library.documents.path
             if let url = URL(string: "shareddocuments://" + path) { UIApplication.shared.open(url) }
         }
+        Library.prepareFolders()
+        launcher.playBoot()
         launcher.setGames(Library.scan())
     }
 

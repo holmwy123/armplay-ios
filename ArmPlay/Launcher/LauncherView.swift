@@ -31,6 +31,7 @@ final class LauncherView: UIView {
     private var bgCur: Game? = nil
     private var setCat = 0
     private var setY: CGFloat = 0
+    private var setVel: CGFloat = 0
     private var toast: String? = nil
     private var toastUntil: CFTimeInterval = 0
 
@@ -41,7 +42,7 @@ final class LauncherView: UIView {
     private var topH: CGFloat { 50 * u }
     private var barH: CGFloat { 44 * u }
     private var barLift: CGFloat { 5 * u }
-    private var edge: CGFloat { max(18 * u, max(safeAreaInsets.left, safeAreaInsets.right) + 6 * u) }
+    private var edge: CGFloat { max(18 * u, 22) }          // close to the screen\u{2019}s edges, like Android
 
     // ---- hit boxes (set while drawing)
     private var tabRects = [CGRect](repeating: .zero, count: 3)
@@ -69,6 +70,8 @@ final class LauncherView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = argb(0xFF0B0D12)
+        isOpaque = true
+        contentScaleFactor = min(UIScreen.main.scale, 2)          // (drawn by the CPU: two pixels per point is plenty and a lot faster than three)
         isMultipleTouchEnabled = false
         contentMode = .redraw
         UIDevice.current.isBatteryMonitoringEnabled = true
@@ -82,7 +85,7 @@ final class LauncherView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil { kick() }
+        if window != nil { contentScaleFactor = min(UIScreen.main.scale, 2); kick() }
     }
 
     // MARK: data
@@ -179,6 +182,8 @@ final class LauncherView: UIView {
         if abs(dt) > 0.002 { tabX += dt * 0.25; moving = true } else { tabX = tabXTarget }
         if bgFade < 1 { bgFade = min(1, bgFade + 0.1); moving = true }
         if abs(libYVel) > 0.3 { libY += libYVel; libYVel *= 0.94; clampLibY(); moving = true } else { libYVel = 0 }
+        if settingsOpen && abs(setVel) > 0.3 { setY += setVel; setVel *= 0.94; if setY < 0 || setY > spMax { setY = max(0, min(spMax, setY)); setVel = 0 }; moving = true } else { setVel = 0 }
+        if bootAt > 0 { moving = true }
         if toast != nil { if CACurrentMediaTime() > toastUntil { toast = nil }; moving = true }
         if moving { setNeedsDisplay() } else { link?.invalidate(); link = nil; setNeedsDisplay() }
     }
@@ -205,11 +210,19 @@ final class LauncherView: UIView {
         let left = align == 0 ? x : (align == 1 ? x - w / 2 : x - w)
         (s as NSString).draw(at: CGPoint(x: left, y: y - f.ascender), withAttributes: attrs)
     }
+    private var ellipCache: [String: String] = [:]
     private func ellipsize(_ s: String, _ f: UIFont, _ w: CGFloat) -> String {
-        if measure(s, f) <= w { return s }
-        var t = s
-        while t.count > 1 && measure(t + "…", f) > w { t.removeLast() }
-        return t + "…"
+        let key = "\(s)|\(Int(w))|\(Int(f.pointSize * 10))"
+        if let c = ellipCache[key] { return c }
+        var out = s
+        if measure(s, f) > w {
+            var t = s
+            while t.count > 1 && measure(t + "…", f) > w { t.removeLast() }
+            out = t + "…"
+        }
+        if ellipCache.count > 3000 { ellipCache.removeAll() }
+        ellipCache[key] = out
+        return out
     }
     private func wrap(_ s: String, _ w: CGFloat, _ f: UIFont, _ maxLines: Int) -> [String] {
         var lines: [String] = []; var line = ""
@@ -315,6 +328,7 @@ final class LauncherView: UIView {
         } else { text(s, x + w / 2, ty, f, .white, align: 1) }
     }
 
+    private static let clockFmt: DateFormatter = { let d = DateFormatter(); d.dateFormat = "h:mm"; return d }()
     private func drawTopBar() {
         let cy = topH / 2 + 2 * u
         let lx = max(16 * u, edge)
@@ -332,8 +346,7 @@ final class LauncherView: UIView {
             drawBatteryPill(rx - 25 * u, cy, Int((lvl * 100).rounded()), chg)
             rx -= 25 * u + 2.4 * u + 8 * u
         }
-        let df = DateFormatter(); df.dateFormat = "h:mm"
-        let clock = df.string(from: Date())
+        let clock = LauncherView.clockFmt.string(from: Date())
         let cf = font(14.5 * u, .semibold)
         text(clock, rx, cy + 5 * u, cf, .white, align: 2)
         rx -= measure(clock, cf)
@@ -357,26 +370,36 @@ final class LauncherView: UIView {
     }
 
     // MARK: background
+    private var overlayImg: UIImage?
+    private var overlaySize = CGSize.zero
+    /// everything dark that lies over the game\u{2019}s colours (the dark layer and the two fades): made once per screen size, then just placed
+    private func overlayImage() -> UIImage {
+        if let i = overlayImg, overlaySize == bounds.size { return i }
+        let fmt = UIGraphicsImageRendererFormat(); fmt.opaque = false; fmt.scale = contentScaleFactor
+        let size = bounds.size
+        let img = UIGraphicsImageRenderer(size: size, format: fmt).image { _ in
+            let all = CGRect(origin: .zero, size: size)
+            argb(0xE0000000).setFill(); UIRectFill(all)
+            vGradient(all, [argb(0x00000000), argb(0x1A000000), argb(0x73000000), argb(0xE6000000)], [0, 0.3, 0.65, 1])
+            vGradient(all, [argb(0x55000000), argb(0x22000000), argb(0xEE000000)], [0, 0.35, 1])
+        }
+        overlayImg = img; overlaySize = size
+        return img
+    }
     private func drawBackground(k: CGFloat, homeFade: Bool) {
         argb(0xFF0B0D12).setFill(); UIRectFill(bounds)
         for (g, a) in [(bgPrev, 1 - bgFade), (bgCur, bgFade)] {
             guard let g = g, a > 0.01 else { continue }
-            let c = argb(systemColor(g.systemId))
-            c.withAlphaComponent(a * 150 / 255).setFill(); UIRectFill(bounds)
+            argb(systemColor(g.systemId)).withAlphaComponent(a * 150 / 255).setFill(); UIRectFill(bounds)
         }
-        argb(0xE0000000).setFill(); UIRectFill(bounds)
-        if homeFade {
-            vGradient(CGRect(x: 0, y: 0, width: W, height: H), [argb(0x00000000), argb(0x1A000000), argb(0x73000000), argb(0xE6000000)], [0, 0.3, 0.65, 1].map { CGFloat($0) })
-        }
-        _ = k
-        vGradient(bounds, [argb(0x55000000), argb(0x22000000), argb(0xEE000000)], [0, 0.35, 1])
+        overlayImage().draw(in: bounds)
     }
 
     // MARK: cards (drawn once into a picture, then placed)
     private func cardImage(_ g: Game, _ w: CGFloat, _ h: CGFloat) -> UIImage {
         let key = "\(g.id)|\(Int(w))|\(Int(h))"
         if let i = cardCache[key] { return i }
-        let fmt = UIGraphicsImageRendererFormat(); fmt.opaque = false; fmt.scale = UIScreen.main.scale
+        let fmt = UIGraphicsImageRendererFormat(); fmt.opaque = false; fmt.scale = contentScaleFactor
         let img = UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: fmt).image { _ in
             let rad = 8 * u
             rrect(CGRect(x: 0, y: 0, width: w, height: h), rad, darken(systemColor(g.systemId), 0.55))
@@ -397,7 +420,7 @@ final class LauncherView: UIView {
     private func allTileImage(_ w: CGFloat, _ h: CGFloat) -> UIImage {
         let key = "all|\(Int(w))|\(Int(h))"
         if let i = cardCache[key] { return i }
-        let fmt = UIGraphicsImageRendererFormat(); fmt.opaque = false; fmt.scale = UIScreen.main.scale
+        let fmt = UIGraphicsImageRendererFormat(); fmt.opaque = false; fmt.scale = contentScaleFactor
         let img = UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: fmt).image { _ in
             rrect(CGRect(x: 0, y: 0, width: w, height: h), 8 * u, argb(0x40FFFFFF))
             let labelH = w * 0.15
@@ -488,9 +511,12 @@ final class LauncherView: UIView {
         func z(_ t: CGFloat) -> CGFloat { R * (1 - cos(t)) }
         func px(_ t: CGFloat) -> CGFloat { cx + R * sin(t) * f / (f + z(t)) }
         func sc(_ t: CGFloat) -> CGFloat { f / (f + z(t)) }
-        let strips = 14
-        let c = ctx
+        let lo = px(a - half), hi = px(a + half)
+        if hi < -4 * u || lo > W + 4 * u { return CGRect(x: lo, y: cy - h / 2, width: max(0, hi - lo), height: h) }          // (off the screen: nothing to draw)
+        let strips = 10
         var minX = CGFloat.greatestFiniteMagnitude, maxX = -CGFloat.greatestFiniteMagnitude
+        let cg = img.cgImage
+        let pw = CGFloat(cg?.width ?? 1), ph = CGFloat(cg?.height ?? 1)
         for j in 0..<strips {
             let t0 = (a - half) + 2 * half * CGFloat(j) / CGFloat(strips)
             let t1 = (a - half) + 2 * half * CGFloat(j + 1) / CGFloat(strips)
@@ -498,14 +524,13 @@ final class LauncherView: UIView {
             let s = (sc(t0) + sc(t1)) / 2
             let sw = x1 - x0
             if sw <= 0 { continue }
-            let hh = h * s
             minX = min(minX, x0); maxX = max(maxX, x1)
-            c.saveGState()
-            c.clip(to: CGRect(x: x0 - 0.3, y: cy - hh / 2 - 1, width: sw + 0.6, height: hh + 2))
-            // the whole picture, sized so this strip's part of it lands exactly in the strip
-            let full = CGRect(x: x0 - CGFloat(j) * sw, y: cy - hh / 2, width: sw * CGFloat(strips), height: hh)
-            img.draw(in: full)
-            c.restoreGState()
+            if x1 < 0 || x0 > W { continue }
+            let hh = h * s
+            let dest = CGRect(x: x0 - 0.3, y: cy - hh / 2, width: sw + 0.6, height: hh)
+            // this strip\u{2019}s part of the picture, cut out and placed (no clipping, no drawing the whole picture again for every strip)
+            let src = CGRect(x: floor(pw * CGFloat(j) / CGFloat(strips)), y: 0, width: ceil(pw / CGFloat(strips)) + 1, height: ph)
+            if let cg = cg, let part = cg.cropping(to: src) { UIImage(cgImage: part, scale: img.scale, orientation: .up).draw(in: dest) }
         }
         return CGRect(x: minX, y: cy - h / 2, width: max(0, maxX - minX), height: h)
     }
@@ -567,75 +592,190 @@ final class LauncherView: UIView {
         c.restoreGState()
     }
 
-    // MARK: Settings (categories on the left, settings as tiles on the right)
-    private struct SetItem { let label: String; let value: String?; let action: () -> Void }
+    // MARK: Settings (same pages as Android: six sections on the left, headings and tiles on the right)
+    private struct SetItem { var label: String; var value: String? = nil; var sub: String? = nil; var head = false; var action: (() -> Void)? = nil }
+    private func hd(_ t: String) -> SetItem { SetItem(label: t, head: true) }
+    private func soon(_ names: [String]) -> [SetItem] { names.map { SetItem(label: $0, sub: "Not on iPhone yet") } }
+    private func ver() -> String { (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "" }
     private var setCats: [(String, [SetItem])] {
-        let emu = Systems.all.map { s in SetItem(label: s.title, value: s.core ?? "coming", action: { [weak self] in self?.say(s.core != nil ? "\(s.title) plays with \(s.core!)" : "\(s.title) isn't built in yet") }) }
+        let sortNames = ["A\u{2013}Z", "Console", "Recent"]
+        let built = Systems.all.filter { $0.core != nil }.count
         return [
-            ("Emulators", emu),
-            ("Game Data", [
-                SetItem(label: "Open the Files app", value: "Games, saves", action: { [weak self] in self?.onOpenFiles?() }),
-                SetItem(label: "Rescan games", value: nil, action: { [weak self] in guard let s = self else { return }; s.setGames(Library.scan()); s.say("\(s.games.count) games found") }),
-            ]),
-            ("Log", [ SetItem(label: "Show the log", value: "For troubleshooting", action: { [weak self] in self?.onOpenLog?() }) ]),
-            ("About", [ SetItem(label: "ArmPlay for iPhone", value: "0.1", action: {}), SetItem(label: "This iPhone", value: Device.summary, action: {}) ]),
+            ("Appearance", [hd("Home")] + soon(["Home layout", "Card shape"]) + [hd("Library"),
+                SetItem(label: "Library sort", value: sortNames[min(sortMode, 2)], action: { [weak self] in self?.pickSort() })]
+                + soon(["Library style", "Shelf look"]) + [hd("Box art")] + soon(["Cover style", "Get all box art again", "Retry missing box art"])),
+            ("Games", [hd("Folders"),
+                SetItem(label: "Games folder", value: "Files \u{203A} ArmPlay \u{203A} ROMs", action: { [weak self] in self?.onOpenFiles?() }),
+                SetItem(label: "Game data folder", value: "Files \u{203A} ArmPlay \u{203A} Game Data", action: { [weak self] in self?.onOpenFiles?() }),
+                SetItem(label: "Scan for games", value: "\(games.count) games", action: { [weak self] in guard let s = self else { return }; s.setGames(Library.scan()); s.say("\(s.games.count) games found") }),
+                hd("What shows")] + soon(["Show hidden games", "Removed games"]) + [hd("Emulators"),
+                SetItem(label: "Emulators", value: "\(built) of \(Systems.all.count) built in", action: { [weak self] in
+                    self?.onPickList?("Emulators", Systems.all.map { "\($0.title): \($0.core ?? "not built in yet")" }) { _ in } })]
+                + soon(["Open games without asking", "Run & jump buttons"]) + [hd("Game records")] + soon(["Save game records", "Clear game records"])),
+            ("Play", [hd("Controller")] + soon(["Rumble", "Controller shortcuts", "Screenshot"]) + [hd("Over your games")] + soon(["Quick menu", "Performance display", "Volume"])),
+            ("Multiplayer", [hd("Party")] + soon(["Party", "Join a party"]) + [hd("PalPass")] + soon(["PalPass", "PalPass friends", "Challenges"]) + [hd("Discord")] + soon(["Discord", "Share ArmPlay"])
+                + [hd("If something\u{2019}s wrong"), SetItem(label: "Party log", value: "Show the log", action: { [weak self] in self?.onOpenLog?() })]),
+            ("Devices", [hd("My PC")] + soon(["My PC (Moonlight)", "My PC picture"]) + [hd("Remote")] + soon(["Phone as remote"])),
+            ("Profile", [hd("RetroAchievements")] + soon(["RetroAchievements username", "RetroAchievements key"]) + [hd("Backup")] + soon(["Back up settings and art", "Restore from backup"])
+                + [hd("Fix a problem"), SetItem(label: "Your phone", value: Device.summary),
+                   SetItem(label: "Log", value: "Show the log", action: { [weak self] in self?.onOpenLog?() }),
+                   hd("About"), SetItem(label: "ArmPlay " + ver(), sub: "\(games.count) games \u{2022} Files \u{203A} ArmPlay"),
+                   SetItem(label: "Play the start-up logo", action: { [weak self] in self?.settingsOpen = false; self?.playBoot() })]),
         ]
     }
     private func say(_ s: String) { toast = s; toastUntil = CACurrentMediaTime() + 2.2; kick() }
 
-    private func drawSettings() {
-        let c = ctx
-        argb(0xFF0B0D12).setFill(); UIRectFill(bounds)
-        argb(0xF2000000).setFill(); UIRectFill(bounds)
-        drawTopBarOnSettings()
-        let cats = setCats
-        catRects = []; tileRects = []
-        let left = max(edge, 26 * u)
-        let top = topH + 30 * u
-        text("Settings", left, top + 6 * u, font(26 * u, .bold), .white)
-        let colW = 170 * u
-        var y = top + 28 * u
-        for (i, cat) in cats.enumerated() {
-            let r = CGRect(x: left, y: y, width: colW, height: 36 * u)
-            catRects.append(r)
-            if i == setCat { rrect(r, 10 * u, argb(0x29FFFFFF)) }
-            text(cat.0, r.minX + 14 * u, r.midY + 5.5 * u, font(16 * u, .medium), i == setCat ? .white : argb(0xB3FFFFFF))
-            y += 42 * u
-        }
-        // tiles
-        let tx0 = left + colW + 26 * u
-        let tileW = (W - tx0 - max(edge, 26 * u) - 14 * u) / 2
-        let tileH = 58 * u
-        c.saveGState(); c.clip(to: CGRect(x: tx0 - 4 * u, y: top, width: W, height: H - top))
-        let items = cats[min(setCat, cats.count - 1)].1
+    // layout like Android's spLayout
+    private var spTop: CGFloat { 66 * u }
+    private var spSideW: CGFloat { 150 * u }
+    private var spX0: CGFloat { edge + spSideW + 18 * u }
+    private var spCols: Int { max(1, Int((W - edge - spX0 + 10 * u) / (185 * u + 10 * u))) }
+    private var spTileW: CGFloat { (W - edge - spX0 - CGFloat(spCols - 1) * 10 * u) / CGFloat(spCols) }
+    private var spTileH: CGFloat { 54 * u }
+    private func spLayout(_ items: [SetItem]) -> ([CGPoint], CGFloat) {
+        let cols = spCols, tw = spTileW, th = spTileH, gap = 10 * u, hh = 30 * u
+        var out: [CGPoint] = []; var y: CGFloat = 0; var col = 0
         for (i, it) in items.enumerated() {
-            let col = i % 2, row = i / 2
-            let r = CGRect(x: tx0 + CGFloat(col) * (tileW + 14 * u), y: top + 4 * u + CGFloat(row) * (tileH + 12 * u) - setY, width: tileW, height: tileH)
-            tileRects.append((r, i))
-            rrect(r, 12 * u, argb(0x24FFFFFF))
-            text(ellipsize(it.label, font(15 * u, .semibold), tileW - 28 * u), r.minX + 14 * u, r.minY + (it.value == nil ? 35 * u : 26 * u), font(15 * u, .semibold), .white)
-            if let v = it.value { text(ellipsize(v, font(12.5 * u, .medium), tileW - 28 * u), r.minX + 14 * u, r.minY + 46 * u, font(12.5 * u, .medium), argb(0xB3FFFFFF)) }
+            if it.head { if col > 0 { y += th + gap; col = 0 }; if i > 0 { y += 8 * u }; out.append(CGPoint(x: spX0, y: y)); y += hh; continue }
+            out.append(CGPoint(x: spX0 + CGFloat(col) * (tw + gap), y: y)); col += 1
+            if col == cols { col = 0; y += th + gap }
+        }
+        if col > 0 { y += th + gap }
+        return (out, y)
+    }
+    private var spMax: CGFloat { max(0, spLayout(setCats[min(setCat, 5)].1).1 - (H - spTop - 14 * u)) }
+
+    /// what was behind Settings when it opened, small and blurred (made once, so the page stays quick)
+    private func snapBehind() {
+        guard W > 0 else { return }
+        let sw = max(1, W / 8), sh = max(1, H / 8)
+        let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1; fmt.opaque = true
+        let small = UIGraphicsImageRenderer(size: CGSize(width: sw, height: sh), format: fmt).image { r in
+            r.cgContext.scaleBy(x: sw / W, y: sh / H)
+            drawBackground(k: tab == 0 ? 1 : 0.8, homeFade: true)
+            if tabX < 0.5 { drawHome(1 - tabX * 2) } else { drawLibrary(tabX * 2 - 1) }
+        }
+        if let ci = CIImage(image: small), let f = CIFilter(name: "CIGaussianBlur") {
+            f.setValue(ci.clampedToExtent(), forKey: kCIInputImageKey); f.setValue(3, forKey: kCIInputRadiusKey)
+            if let out = f.outputImage, let cg = LauncherView.ciCtx.createCGImage(out, from: ci.extent) { setBg = UIImage(cgImage: cg); return }
+        }
+        setBg = small
+    }
+    private static let ciCtx = CIContext()
+    private var setBg: UIImage?
+
+    private func openSettings() { snapBehind(); settingsOpen = true; setY = 0; setVel = 0; kick() }
+    private func closeSettings() { settingsOpen = false; kick() }
+
+    private func drawSetIcon(_ name: String, _ cx: CGFloat, _ cy: CGFloat, _ s: CGFloat) {
+        let c = ctx; c.saveGState(); UIColor.white.setStroke(); UIColor.white.setFill()
+        let lw = max(1.4, s * 0.1); c.setLineWidth(lw); c.setLineCap(.round); c.setLineJoin(.round)
+        let r = s / 2
+        switch name {
+        case "Appearance":
+            for (i, dx) in [-0.45, 0.0, 0.45].enumerated() { let x = cx + CGFloat(dx) * s; c.move(to: CGPoint(x: x, y: cy - r * 0.8)); c.addLine(to: CGPoint(x: x, y: cy + r * 0.8)); c.strokePath()
+                let ky = cy + CGFloat([-0.3, 0.3, -0.05][i]) * s; c.fillEllipse(in: CGRect(x: x - r * 0.28, y: ky - r * 0.28, width: r * 0.56, height: r * 0.56)) }
+        case "Games":
+            let b = CGRect(x: cx - r, y: cy - r * 0.55, width: s, height: r * 1.1); c.addPath(UIBezierPath(roundedRect: b, cornerRadius: r * 0.5).cgPath); c.strokePath()
+            c.move(to: CGPoint(x: cx - r * 0.55, y: cy - r * 0.2)); c.addLine(to: CGPoint(x: cx - r * 0.55, y: cy + r * 0.2)); c.move(to: CGPoint(x: cx - r * 0.75, y: cy)); c.addLine(to: CGPoint(x: cx - r * 0.35, y: cy)); c.strokePath()
+            c.fillEllipse(in: CGRect(x: cx + r * 0.3, y: cy - r * 0.3, width: r * 0.22, height: r * 0.22)); c.fillEllipse(in: CGRect(x: cx + r * 0.55, y: cy, width: r * 0.22, height: r * 0.22))
+        case "Play":
+            c.move(to: CGPoint(x: cx - r * 0.5, y: cy - r * 0.8)); c.addLine(to: CGPoint(x: cx + r * 0.8, y: cy)); c.addLine(to: CGPoint(x: cx - r * 0.5, y: cy + r * 0.8)); c.closePath(); c.strokePath()
+        case "Multiplayer":
+            for dx in [-0.5, 0.5] { let x = cx + CGFloat(dx) * r; c.strokeEllipse(in: CGRect(x: x - r * 0.28, y: cy - r * 0.75, width: r * 0.56, height: r * 0.56))
+                c.addArc(center: CGPoint(x: x, y: cy + r * 0.85), radius: r * 0.6, startAngle: .pi, endAngle: 0, clockwise: false); c.strokePath() }
+        case "Devices":
+            c.addPath(UIBezierPath(roundedRect: CGRect(x: cx - r, y: cy - r * 0.7, width: s, height: r * 1.2), cornerRadius: r * 0.15).cgPath); c.strokePath()
+            c.move(to: CGPoint(x: cx - r * 0.5, y: cy + r * 0.85)); c.addLine(to: CGPoint(x: cx + r * 0.5, y: cy + r * 0.85)); c.strokePath()
+        default:
+            c.strokeEllipse(in: CGRect(x: cx - r * 0.35, y: cy - r * 0.9, width: r * 0.7, height: r * 0.7))
+            c.addArc(center: CGPoint(x: cx, y: cy + r * 0.95), radius: r * 0.8, startAngle: .pi, endAngle: 0, clockwise: false); c.strokePath()
         }
         c.restoreGState()
     }
-    private func drawTopBarOnSettings() {
-        drawTopBar()
-        // "Back" where the tabs are lit: the gear is the way out
-        let r = tabRects[2]
-        accentRing(r.insetBy(dx: -2 * u, dy: -2 * u), 20 * u, 2.2 * u)
-        settingsBack = r
+
+    private func drawSettings() {
+        let c = ctx
+        if let b = setBg { b.draw(in: bounds); argb(0xEB0B0D12).setFill() } else { argb(0xF70B0D12).setFill() }
+        UIRectFill(bounds)
+        text("Settings", edge, 42 * u + 8 * u, font(22 * u, .bold), .white)
+        // close (X) at the top right, where Android has it
+        let xx = W - edge - 14 * u, xy = 34 * u
+        argb(0xCCFFFFFF).setStroke()
+        let xp = UIBezierPath(); xp.lineWidth = 2.4 * u; xp.lineCapStyle = .round
+        xp.move(to: CGPoint(x: xx - 8 * u, y: xy - 8 * u)); xp.addLine(to: CGPoint(x: xx + 8 * u, y: xy + 8 * u))
+        xp.move(to: CGPoint(x: xx + 8 * u, y: xy - 8 * u)); xp.addLine(to: CGPoint(x: xx - 8 * u, y: xy + 8 * u)); xp.stroke()
+        settingsBack = CGRect(x: xx - 24 * u, y: xy - 24 * u, width: 48 * u, height: 48 * u)
+        let cats = setCats
+        catRects = []; tileRects = []
+        let pitch = min(54 * u, (H - spTop - 10 * u) / CGFloat(cats.count))
+        for (i, cat) in cats.enumerated() {
+            let y = spTop + CGFloat(i) * pitch, rh = pitch - 4 * u
+            let r = CGRect(x: edge - 8 * u, y: y, width: spSideW + 8 * u, height: rh)
+            catRects.append(r)
+            rrect(r, 14 * u, i == setCat ? argb(0x33FFFFFF) : argb(0x14FFFFFF))
+            let isz = min(22 * u, rh * 0.5)
+            drawSetIcon(cat.0, edge + 6 * u + isz / 2, y + rh / 2, isz)
+            let f = font((rh < 40 * u ? 14 : 15.5) * u, .medium)
+            text(ellipsize(cat.0, f, spSideW - (14 * u + isz) - 4 * u), edge + 14 * u + isz, y + rh / 2 + f.pointSize * 0.35, f, .white)
+        }
+        let items = cats[min(setCat, cats.count - 1)].1
+        let (lay, _) = spLayout(items)
+        let tw = spTileW, th = spTileH
+        c.saveGState(); c.clip(to: CGRect(x: spX0 - 6 * u, y: spTop - 6 * u, width: W, height: H))
+        for (i, it) in items.enumerated() {
+            let x = lay[i].x, y = spTop + lay[i].y - setY
+            if y > H || y + th < 0 { continue }
+            if it.head {
+                let hf = font(12 * u, .semibold); let t = it.label.uppercased()
+                let ts = NSAttributedString(string: t, attributes: [.font: hf, .foregroundColor: argb(0x99FFFFFF), .kern: 1.0 * u])
+                ts.draw(at: CGPoint(x: x + 4 * u, y: y + 20 * u - hf.ascender))
+                let w = ts.size().width
+                argb(0x1FFFFFFF).setFill(); UIRectFill(CGRect(x: x + 4 * u + w + 12 * u, y: y + 16 * u, width: max(0, W - edge - (x + 4 * u + w + 12 * u)), height: max(1, u)))
+                continue
+            }
+            let r = CGRect(x: x, y: y, width: tw, height: th)
+            tileRects.append((r, i))
+            rrect(r, 14 * u, argb(0x17FFFFFF))
+            let active = it.action != nil
+            let lf = font(14 * u, .medium)
+            text(ellipsize(it.label, lf, tw - 26 * u), x + 13 * u, y + 23 * u, lf, active ? .white : argb(0xB3FFFFFF))
+            if let l2 = it.value ?? it.sub {
+                let vf = font(12.5 * u, .regular)
+                text(ellipsize(l2, vf, tw - 26 * u), x + 13 * u, y + 41 * u, vf, it.value != nil ? argb(0xFFC9BEFF) : argb(0x8CFFFFFF))
+            }
+        }
+        c.restoreGState()
+    }
+
+    // MARK: start-up logo (the same one the icon has), played when the app opens and from Settings > Profile
+    private var bootAt: CFTimeInterval = 0
+    func playBoot() { bootAt = CACurrentMediaTime(); kick() }
+    private func drawBoot() {
+        let t = CACurrentMediaTime() - bootAt
+        guard bootAt > 0 else { return }
+        if t > 2.1 { bootAt = 0; return }
+        let fade = t < 1.6 ? 1.0 : max(0, 1 - (t - 1.6) / 0.5)
+        argb(0xFF0B0D12).withAlphaComponent(CGFloat(fade)).setFill(); UIRectFill(bounds)
+        let k = CGFloat(min(1, t / 0.6)); let ease = 1 - pow(1 - k, 3)
+        let s = 44 * u * (0.8 + 0.2 * ease)
+        let c = ctx; c.saveGState(); c.setAlpha(CGFloat(fade) * ease)
+        drawLogo(W / 2, H / 2 - 12 * u, s)
+        text("ArmPlay", W / 2, H / 2 + 52 * u, font(26 * u, .bold), .white, align: 1)
+        c.restoreGState()
     }
 
     // MARK: draw
     override func draw(_ rect: CGRect) {
         guard W > 0 else { return }
         drawBackground(k: tab == 0 ? 1 : 0.8, homeFade: true)
-        if settingsOpen { drawSettings(); drawToast(); return }
+        if settingsOpen { drawSettings(); drawToast(); drawBoot(); return }
         if tabX > 0.001 && tabX < 0.999 || true {
             if tabX < 0.5 { drawHome(1 - tabX * 2) } else { drawLibrary(tabX * 2 - 1) }
         }
         drawTopBar()
         drawToast()
+        drawBoot()
     }
     private func drawToast() {
         guard let t = toast else { return }
@@ -662,7 +802,14 @@ final class LauncherView: UIView {
     @objc private func pan(_ gr: UIPanGestureRecognizer) {
         let t = gr.translation(in: self), v = gr.velocity(in: self)
         if settingsOpen {
-            if gr.state == .changed { setY = max(0, setY - (t.y - 0)); gr.setTranslation(.zero, in: self); setNeedsDisplay() }
+            if gr.location(in: self).x > spX0 - 10 * u || gr.state != .began {
+                switch gr.state {
+                case .began: setVel = 0
+                case .changed: setY = max(0, min(spMax, setY - t.y)); gr.setTranslation(.zero, in: self); setNeedsDisplay()
+                case .ended, .cancelled: setVel = -v.y / 60; kick()
+                default: break
+                }
+            }
             return
         }
         if tab == 0 && tabX < 0.5 {
@@ -691,17 +838,19 @@ final class LauncherView: UIView {
 
     @objc private func tap(_ gr: UITapGestureRecognizer) {
         let p = gr.location(in: self)
-        if tabRects[2].insetBy(dx: -6 * u, dy: -6 * u).contains(p) { settingsOpen.toggle(); setY = 0; kick(); return }
-        for i in 0..<2 where tabRects[i].insetBy(dx: -4 * u, dy: -4 * u).contains(p) { openTab(i); return }
+        if bootAt > 0 { bootAt = 0; kick(); return }
         if settingsOpen {
-            for (i, r) in catRects.enumerated() where r.contains(p) { setCat = i; setY = 0; kick(); return }
+            if settingsBack.contains(p) { closeSettings(); return }
+            for (i, r) in catRects.enumerated() where r.contains(p) { setCat = i; setY = 0; setVel = 0; kick(); return }
             for (r, i) in tileRects where r.contains(p) {
                 let items = setCats[min(setCat, setCats.count - 1)].1
-                if items.indices.contains(i) { items[i].action() }
+                if items.indices.contains(i) { items[i].action?() }
                 return
             }
             return
         }
+        if tabRects[2].insetBy(dx: -6 * u, dy: -6 * u).contains(p) { openSettings(); return }
+        for i in 0..<2 where tabRects[i].insetBy(dx: -4 * u, dy: -4 * u).contains(p) { openTab(i); return }
         if tab == 0 {
             if games.isEmpty { if homeBtn[0].contains(p) { onOpenFiles?() }; return }
             if homeBtn[0].contains(p) { if let g = home.indices.contains(homeSel) ? home[homeSel] : nil { play(g) } else { openTab(1) }; return }

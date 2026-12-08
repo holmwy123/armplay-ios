@@ -27,15 +27,15 @@ enum Systems {
     static func byId(_ id: String) -> SystemInfo? { all.first { $0.id == id } }
     static let all: [SystemInfo] = [
         SystemInfo(id: "nes", title: "NES", extensions: ["nes"], plan: "now", core: "QuickNES"),
-        SystemInfo(id: "snes", title: "Super NES", extensions: ["sfc", "smc"], plan: "now"),
+        SystemInfo(id: "snes", title: "SNES", extensions: ["sfc", "smc"], plan: "now"),
         SystemInfo(id: "gba", title: "Game Boy Advance", extensions: ["gba"], plan: "now", core: "mGBA"),
-        SystemInfo(id: "n64", title: "Nintendo 64", extensions: ["z64", "n64", "v64"], plan: "now"),
-        SystemInfo(id: "ds", title: "Nintendo DS", extensions: ["nds"], plan: "now"),
-        SystemInfo(id: "psx", title: "PlayStation", extensions: ["cue", "chd", "pbp"], plan: "now"),
+        SystemInfo(id: "n64", title: "N64", extensions: ["z64", "n64", "v64"], plan: "now"),
+        SystemInfo(id: "ds", title: "DS", extensions: ["nds"], plan: "now"),
+        SystemInfo(id: "psx", title: "PS1", extensions: ["cue", "chd", "pbp"], plan: "now"),
         SystemInfo(id: "psp", title: "PSP", extensions: ["iso", "cso"], plan: "now"),
         SystemInfo(id: "gc", title: "GameCube", extensions: ["gcm", "rvz", "iso"], plan: "tryout"),
         SystemInfo(id: "wii", title: "Wii", extensions: ["wbfs", "rvz", "iso"], plan: "tryout"),
-        SystemInfo(id: "3ds", title: "Nintendo 3DS", extensions: ["3ds", "cci"], plan: "tryout"),
+        SystemInfo(id: "3ds", title: "3DS", extensions: ["3ds", "cci"], plan: "tryout"),
         SystemInfo(id: "wiiu", title: "Wii U", extensions: ["wud", "wux", "rpx"], plan: "tryout"),
     ]
 }
