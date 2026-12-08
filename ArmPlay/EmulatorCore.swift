@@ -21,21 +21,25 @@ struct SystemInfo: Identifiable {
     let plan: String
     /// the core (a framework inside the app) that plays it; nil until one is built
     var core: String? = nil
+    /// the name of this console's folder in the free libretro box-art sets (thumbnails.libretro.com)
+    var libretro: String? = nil
 }
 
 enum Systems {
     static func byId(_ id: String) -> SystemInfo? { all.first { $0.id == id } }
     static let all: [SystemInfo] = [
-        SystemInfo(id: "nes", title: "NES", extensions: ["nes"], plan: "now", core: "QuickNES"),
-        SystemInfo(id: "snes", title: "SNES", extensions: ["sfc", "smc"], plan: "now"),
-        SystemInfo(id: "gba", title: "Game Boy Advance", extensions: ["gba"], plan: "now", core: "mGBA"),
-        SystemInfo(id: "n64", title: "N64", extensions: ["z64", "n64", "v64"], plan: "now"),
-        SystemInfo(id: "ds", title: "DS", extensions: ["nds"], plan: "now"),
-        SystemInfo(id: "psx", title: "PS1", extensions: ["cue", "chd", "pbp"], plan: "now"),
-        SystemInfo(id: "psp", title: "PSP", extensions: ["iso", "cso"], plan: "now"),
-        SystemInfo(id: "gc", title: "GameCube", extensions: ["gcm", "rvz", "iso"], plan: "tryout"),
-        SystemInfo(id: "wii", title: "Wii", extensions: ["wbfs", "rvz", "iso"], plan: "tryout"),
-        SystemInfo(id: "3ds", title: "3DS", extensions: ["3ds", "cci"], plan: "tryout"),
-        SystemInfo(id: "wiiu", title: "Wii U", extensions: ["wud", "wux", "rpx"], plan: "tryout"),
+        SystemInfo(id: "nes", title: "NES", extensions: ["nes"], plan: "now", core: "QuickNES", libretro: "Nintendo - Nintendo Entertainment System"),
+        SystemInfo(id: "snes", title: "SNES", extensions: ["sfc", "smc"], plan: "now", libretro: "Nintendo - Super Nintendo Entertainment System"),
+        SystemInfo(id: "gba", title: "Game Boy Advance", extensions: ["gba"], plan: "now", core: "mGBA", libretro: "Nintendo - Game Boy Advance"),
+        SystemInfo(id: "gbc", title: "Game Boy Color", extensions: ["gbc"], plan: "now", core: "mGBA", libretro: "Nintendo - Game Boy Color"),
+        SystemInfo(id: "gb", title: "Game Boy", extensions: ["gb"], plan: "now", core: "mGBA", libretro: "Nintendo - Game Boy"),
+        SystemInfo(id: "n64", title: "N64", extensions: ["z64", "n64", "v64"], plan: "now", libretro: "Nintendo - Nintendo 64"),
+        SystemInfo(id: "ds", title: "DS", extensions: ["nds"], plan: "now", libretro: "Nintendo - Nintendo DS"),
+        SystemInfo(id: "psx", title: "PS1", extensions: ["cue", "chd", "pbp"], plan: "now", libretro: "Sony - PlayStation"),
+        SystemInfo(id: "psp", title: "PSP", extensions: ["iso", "cso"], plan: "now", libretro: "Sony - PlayStation Portable"),
+        SystemInfo(id: "gc", title: "GameCube", extensions: ["gcm", "rvz", "iso"], plan: "tryout", libretro: "Nintendo - GameCube"),
+        SystemInfo(id: "wii", title: "Wii", extensions: ["wbfs", "rvz", "iso"], plan: "tryout", libretro: "Nintendo - Wii"),
+        SystemInfo(id: "3ds", title: "3DS", extensions: ["3ds", "cci"], plan: "tryout", libretro: "Nintendo - Nintendo 3DS"),
+        SystemInfo(id: "wiiu", title: "Wii U", extensions: ["wud", "wux", "rpx"], plan: "tryout", libretro: "Nintendo - Wii U"),
     ]
 }

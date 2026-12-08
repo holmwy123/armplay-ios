@@ -27,7 +27,7 @@ enum Library {
     /// folder names that mean a console (lower case), for a file type several consoles use (.iso)
     private static let aliases: [String: [String]] = [
         "nes": ["nes", "famicom", "nintendo entertainment system"], "snes": ["snes", "super nintendo", "super nes", "sfc"],
-        "gba": ["game boy advance", "gba"], "n64": ["n64", "nintendo 64"], "ds": ["ds", "nds", "nintendo ds"],
+        "gba": ["game boy advance", "gba"], "gbc": ["game boy color", "gbc"], "gb": ["game boy", "gb"], "n64": ["n64", "nintendo 64"], "ds": ["ds", "nds", "nintendo ds"],
         "psx": ["ps1", "psx", "playstation", "playstation 1"], "psp": ["psp", "playstation portable"],
         "gc": ["gamecube", "gc", "ngc", "nintendo gamecube"], "wii": ["wii", "nintendo wii"],
         "3ds": ["3ds", "n3ds", "nintendo 3ds"], "wiiu": ["wii u", "wiiu"],

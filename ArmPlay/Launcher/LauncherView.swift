@@ -93,6 +93,8 @@ final class LauncherView: UIView {
 
     // MARK: data
     func setGames(_ g: [Game]) {
+        Art.shared.onNew = { [weak self] in self?.cardCache.removeAll(); self?.kick() }
+        Art.shared.fetchMissing(g)
         games = g
         rebuild()
         kick()
@@ -411,11 +413,21 @@ final class LauncherView: UIView {
 
     // MARK: cards (drawn once into a picture, then placed)
     private func cardImage(_ g: Game, _ w: CGFloat, _ h: CGFloat) -> UIImage {
-        let key = "\(g.id)|\(Int(w))|\(Int(h))"
+        let key = "\(g.id)|\(Int(w))|\(Int(h))|\(Art.shared.image(g) == nil ? 0 : 1)"
         if let i = cardCache[key] { return i }
         let fmt = UIGraphicsImageRendererFormat(); fmt.opaque = false; fmt.scale = contentScaleFactor
         let img = UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: fmt).image { _ in
             let rad = 8 * u
+            if let art = Art.shared.image(g) {          // box art: filled in, cropped to the card
+                let c0 = ctx; c0.saveGState()
+                c0.addPath(UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: w, height: h), cornerRadius: rad).cgPath); c0.clip()
+                let k0 = max(w / art.size.width, h / art.size.height)
+                let dw = art.size.width * k0, dh = art.size.height * k0
+                art.draw(in: CGRect(x: (w - dw) / 2, y: (h - dh) / 2, width: dw, height: dh))
+                c0.restoreGState()
+                if GameStats.shared.isFavorite(g.id) { let c1 = ctx; c1.saveGState(); c1.scaleBy(x: w / (100 * u), y: w / (100 * u)); drawStar(100 * u - 18 * u, 18 * u, 10 * u); c1.restoreGState() }
+                return
+            }
             rrect(CGRect(x: 0, y: 0, width: w, height: h), rad, darken(systemColor(g.systemId), 0.55))
             let bw = 100 * u, k = w / bw, bh = h / k
             let c = ctx; c.saveGState(); c.scaleBy(x: k, y: k)
