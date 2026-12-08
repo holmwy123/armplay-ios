@@ -1,0 +1,38 @@
+# Builds an unsigned ArmPlay-unsigned.ipa on a GitHub-hosted Mac (no Apple keys needed). Install it on the iPhone with
+# Sideloadly / AltStore / SideStore. Runs on every push to main and by hand (Actions > iOS sideload build > Run workflow).
+name: iOS sideload build
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Xcode and XcodeGen
+        run: |
+          xcodebuild -version
+          brew install xcodegen
+          xcodegen generate
+      - name: Build without signing
+        run: |
+          mkdir -p build
+          set -o pipefail
+          xcodebuild -project ArmPlay.xcodeproj -scheme ArmPlay -configuration Release \
+            -sdk iphoneos -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            | tee build/xcodebuild.log
+      - name: Pack the .ipa
+        run: |
+          mkdir -p build/ipa/Payload
+          cp -R build/dd/Build/Products/Release-iphoneos/ArmPlay.app build/ipa/Payload/
+          (cd build/ipa && zip -qr ../ArmPlay-unsigned.ipa Payload)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ArmPlay-unsigned
+          path: |
+            build/ArmPlay-unsigned.ipa
+            build/xcodebuild.log
+        if: always()
