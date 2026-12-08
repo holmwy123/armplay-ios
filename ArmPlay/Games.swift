@@ -58,6 +58,7 @@ enum Library {
         guard let en = fm.enumerator(at: documents, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else { return 0 }
         let base = documents.path
         var moves: [(URL, URL)] = []
+        var dupes: [URL] = []
         for case let url as URL in en {
             let rel = url.path.hasPrefix(base) ? String(url.path.dropFirst(base.count + 1)) : url.lastPathComponent
             if rel == "Game Data" || rel.hasPrefix("Game Data/") { en.skipDescendants(); continue }
@@ -68,7 +69,12 @@ enum Library {
             let destDir = romsDir.appendingPathComponent(sys.title, isDirectory: true)
             if rel.hasPrefix("ROMs/\(sys.title)/") { continue }
             let dest = destDir.appendingPathComponent(url.lastPathComponent)
-            if fm.fileExists(atPath: dest.path) { continue }
+            if fm.fileExists(atPath: dest.path) {
+                // the same game is already there: if it is exactly the same size, this extra copy is removed (a different size is kept, it may be another version)
+                let a = (try? fm.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? -1, b = (try? fm.attributesOfItem(atPath: dest.path)[.size] as? Int64) ?? -2
+                if a == b && a >= 0 { dupes.append(url) }
+                continue
+            }
             moves.append((url, dest))
         }
         var done = 0
@@ -82,6 +88,26 @@ enum Library {
                     if !fm.fileExists(atPath: t.path) { try? fm.moveItem(at: dir.appendingPathComponent(f), to: t) }
                 }
             }
+        }
+        for d in dupes { try? fm.removeItem(at: d) }
+        // the same game twice inside ROMs (same name, same size, same console): one is kept, the one straight in its console's folder
+        if let e3 = fm.enumerator(at: documents, includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey], options: [.skipsHiddenFiles]) {
+            var seen: [String: URL] = [:]
+            var extra: [URL] = []
+            for case let u as URL in e3 {
+                let rel = u.path.hasPrefix(base) ? String(u.path.dropFirst(base.count + 1)) : u.lastPathComponent
+                if rel == "Game Data" || rel.hasPrefix("Game Data/") { e3.skipDescendants(); continue }
+                let v = try? u.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey])
+                if v?.isDirectory == true { continue }
+                let ext = u.pathExtension.lowercased()
+                guard ext != "rpx", let sys = systemFor(rel, ext) else { continue }
+                let key = "\(sys.id)|\(u.lastPathComponent)|\(v?.fileSize ?? -1)"
+                if let first = seen[key] {
+                    let direct = romsDir.appendingPathComponent(sys.title).appendingPathComponent(u.lastPathComponent).path
+                    if u.path == direct { extra.append(first); seen[key] = u } else { extra.append(u) }
+                } else { seen[key] = u }
+            }
+            for d in extra { try? fm.removeItem(at: d) }
         }
         // folders the games left empty (never ROMs or Game Data)
         var dirs: [URL] = []

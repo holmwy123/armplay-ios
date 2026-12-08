@@ -1,7 +1,8 @@
 import UIKit
 
-/// The whole ArmPlay screen, drawn by hand on one view, like ArmPlay on Android (same sizes, colours and layout).
-/// Everything is measured in u: 1u = 1/360 of the short side (never fewer than 640u across).
+/// The whole ArmPlay screen, like ArmPlay on Android (same sizes, colours and layout). Everything is measured in u: 1u = 1/360 of the short side.
+/// Moving things (the game cards, the Library, the Settings page) are layers the phone's graphics chip moves, so they glide at the screen's full speed;
+/// the words, buttons and top bar are drawn by hand on a see-through layer on top, and only when they change.
 final class LauncherView: UIView {
     // ---- what the controller (the view controller) hears from us
     var onPlay: ((Game) -> Void)?
@@ -11,6 +12,22 @@ final class LauncherView: UIView {
     var onOpenFiles: (() -> Void)?
     var onImport: (() -> Void)?
     var onWifi: (() -> Void)?
+
+    /// the see-through layer with the words, buttons and top bar
+    final class HUD: UIView {
+        unowned let o: LauncherView
+        init(_ o: LauncherView) { self.o = o; super.init(frame: .zero); backgroundColor = .clear; isOpaque = false; isUserInteractionEnabled = false }
+        required init?(coder: NSCoder) { fatalError() }
+        override func draw(_ rect: CGRect) { o.drawHUD() }
+    }
+    /// one card (or heading) on the move: its picture, and the highlight ring that goes round the selected one
+    final class Tile: CALayer {
+        var img: UIImage?
+        var ring: CALayer?
+        override init() { super.init() }
+        override init(layer: Any) { super.init(layer: layer) }
+        required init?(coder: NSCoder) { fatalError() }
+    }
 
     // ---- state
     private(set) var games: [Game] = []
@@ -22,14 +39,15 @@ final class LauncherView: UIView {
     private var sortMode = 1               // 0 A–Z, 1 console, 2 recent
     private var homeSel = 0
     private var libSel = 0
-    private var scroll: CGFloat = 0        // Home carousel position, in cards
-    private var scrollTarget: CGFloat = 0
+    private var scroll: CGFloat = 0        // Home row position, in cards
+    private var homeVel: CGFloat = 0       // cards per second
+    private var homeGoal: Int? = nil
+    private var homeDrag = false
     private var tabX: CGFloat = 0
     private var tabXTarget: CGFloat = 0
     private var libY: CGFloat = 0
-    private var libYVel: CGFloat = 0
-    private var bgFade: CGFloat = 1
-    private var bgPrev: Game? = nil
+    private var libVel: CGFloat = 0
+    private var libDrag = false
     private var bgCur: Game? = nil
     private var setCat = 0
     private var setY: CGFloat = 0
@@ -37,6 +55,19 @@ final class LauncherView: UIView {
     private var setDrag = false
     private var toast: String? = nil
     private var toastUntil: CFTimeInterval = 0
+    private var needsHud = true
+
+    // ---- layers
+    private let ground = UIView()
+    private let colPrev = CALayer(), colCur = CALayer(), overlayL = CALayer()
+    private let cardsHost = UIView()
+    private let homeRoot = CALayer(), libRoot = CALayer()
+    private var hud: HUD!
+    private let setClip = CALayer(), setPageL = CALayer()
+    private var homeTiles: [Int: Tile] = [:]
+    private var libTiles: [Int: Tile] = [:]
+    private var libHeads: [Int: Tile] = [:]
+    private let nativeScale = UIScreen.main.scale
 
     // ---- layout numbers
     private var u: CGFloat = 3
@@ -45,9 +76,9 @@ final class LauncherView: UIView {
     private var topH: CGFloat { 50 * u }
     private var barH: CGFloat { 44 * u }
     private var barLift: CGFloat { 5 * u }
-    private var edge: CGFloat { max(18 * u, 22) }          // close to the screen\u{2019}s edges, like Android
+    private var edge: CGFloat { max(18 * u, 22) }          // close to the screen's edges, like Android
 
-    // ---- hit boxes (set while drawing)
+    // ---- hit boxes (set while laying out and drawing)
     private var tabRects = [CGRect](repeating: .zero, count: 3)
     private var homeBtn = [CGRect](repeating: .zero, count: 2)
     private var homeCardRects: [Int: CGRect] = [:]
@@ -55,7 +86,6 @@ final class LauncherView: UIView {
     private var sortRect = CGRect.zero, filterRect = CGRect.zero
     private var settingsBack = CGRect.zero
     private var catRects: [CGRect] = []
-    private var tileRects: [(CGRect, Int)] = []
 
     private struct LRow { var y: CGFloat; var header: String?; var start: Int; var count: Int }
     private var lrows: [LRow] = []
@@ -64,7 +94,6 @@ final class LauncherView: UIView {
     private var link: CADisplayLink?
     private var cardCache: [String: UIImage] = [:]
     private var panStartScroll: CGFloat = 0
-    private var panStartLibY: CGFloat = 0
     private let tick = UIImpactFeedbackGenerator(style: .light)
     private let cs = CGColorSpaceCreateDeviceRGB()
     private let ACC1: UInt32 = 0xFF7C5CFF
@@ -73,27 +102,40 @@ final class LauncherView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = argb(0xFF0B0D12)
-        isOpaque = true
-        contentScaleFactor = min(UIScreen.main.scale, 2)          // (drawn by the CPU: two pixels per point is plenty and a lot faster than three)
         isMultipleTouchEnabled = false
-        contentMode = .redraw
         UIDevice.current.isBatteryMonitoringEnabled = true
+        ground.backgroundColor = argb(0xFF0B0D12)
+        addSubview(ground)
+        colPrev.opacity = 0; colCur.opacity = 0
+        ground.layer.addSublayer(colPrev); ground.layer.addSublayer(colCur); ground.layer.addSublayer(overlayL)
+        addSubview(cardsHost)
+        cardsHost.layer.addSublayer(homeRoot)
+        libRoot.masksToBounds = true
+        cardsHost.layer.addSublayer(libRoot)
+        hud = HUD(self)
+        hud.contentScaleFactor = nativeScale
+        addSubview(hud)
+        setClip.masksToBounds = true; setClip.isHidden = true
+        setPageL.anchorPoint = .zero
+        setClip.addSublayer(setPageL)
+        hud.layer.addSublayer(setClip)
         addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(pan(_:))))
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tap(_:))))
         let lp = UILongPressGestureRecognizer(target: self, action: #selector(longPress(_:)))
         lp.minimumPressDuration = 0.45
         addGestureRecognizer(lp)
+        Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in self?.needsHud = true; self?.hud.setNeedsDisplay() }
     }
     required init?(coder: NSCoder) { fatalError() }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil { contentScaleFactor = min(UIScreen.main.scale, 2); kick() }
+        if window != nil { kick() }
     }
 
     // MARK: data
     func setGames(_ g: [Game]) {
-        Art.shared.onNew = { [weak self] in self?.cardCache.removeAll(); self?.kick() }
+        Art.shared.onNew = { [weak self] in self?.cardCache.removeAll(); self?.homeTiles.values.forEach { $0.img = nil }; self?.libTiles.values.forEach { $0.img = nil }; self?.kick() }
         Art.shared.fetchMissing(g)
         games = g
         rebuild()
@@ -123,10 +165,15 @@ final class LauncherView: UIView {
         lib = l
         homeSel = min(homeSel, max(0, home.count))      // (the "All games" tile is one more than the games)
         libSel = min(libSel, max(0, lib.count - 1))
-        scroll = CGFloat(homeSel); scrollTarget = scroll
+        scroll = CGFloat(homeSel); homeVel = 0; homeGoal = nil
         bgCur = home.indices.contains(homeSel) ? home[homeSel] : nil
-        cardCache.removeAll(); setPageImg = nil; overlayImg = nil
+        cardCache.removeAll(); setPageImg = nil
+        homeTiles.values.forEach { $0.removeFromSuperlayer() }; homeTiles.removeAll()
+        libTiles.values.forEach { $0.removeFromSuperlayer() }; libTiles.removeAll()
+        libHeads.values.forEach { $0.removeFromSuperlayer() }; libHeads.removeAll()
         layoutLib()
+        setGround(animated: false)
+        needsHud = true
     }
 
     // MARK: sizes
@@ -134,8 +181,21 @@ final class LauncherView: UIView {
         super.layoutSubviews()
         W = bounds.width; H = bounds.height
         u = min(H / 360, W / 640)
+        ground.frame = bounds; cardsHost.frame = bounds; hud.frame = bounds
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        colPrev.frame = bounds; colCur.frame = bounds; overlayL.frame = bounds
+        overlayL.contents = overlayImage().cgImage; overlayL.contentsScale = nativeScale
+        homeRoot.frame = bounds
+        let gy = topH + libHeaderGap
+        libRoot.frame = CGRect(x: 0, y: gy, width: W, height: max(0, H - gy))
+        CATransaction.commit()
         cardCache.removeAll(); setPageImg = nil; overlayImg = nil
+        homeTiles.values.forEach { $0.removeFromSuperlayer() }; homeTiles.removeAll()
+        libTiles.values.forEach { $0.removeFromSuperlayer() }; libTiles.removeAll()
+        libHeads.values.forEach { $0.removeFromSuperlayer() }; libHeads.removeAll()
         layoutLib()
+        needsHud = true
+        kick()
     }
     private var cardH: CGFloat { min(215 * u, min((H - barH - topH) * 0.64, H - barH - 8 * u - topH - 84 * u)) * 0.84 }          // square cards, like Android's default (a bit smaller)
     private var cardW: CGFloat { cardH }
@@ -165,43 +225,120 @@ final class LauncherView: UIView {
             i = end
         }
         lrows = rows; libTotalH = y
-        clampLibY()
+        libY = max(0, min(libY, maxLibY))
     }
-    private func clampLibY() { libY = max(0, min(libY, maxLibY)) }
     private var maxLibY: CGFloat { max(0, libTotalH - (H - topH - libHeaderGap) + 60 * u) }
 
     // MARK: the loop (only while something moves)
     private func kick() {
         if link == nil {
-            let l = CADisplayLink(target: self, selector: #selector(step))
+            let l = CADisplayLink(target: self, selector: #selector(step(_:)))
+            l.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
             l.add(to: .main, forMode: .common)
             link = l
         }
-        setNeedsDisplay()
+        layoutAll()
+        if needsHud { needsHud = false; hud.setNeedsDisplay() }
     }
-    @objc private func step() {
-        var moving = false
-        let ds = scrollTarget - scroll
-        if abs(ds) > 0.001 { scroll += ds * 0.22; moving = true } else { scroll = scrollTarget }
-        let dt = tabXTarget - tabX
-        if abs(dt) > 0.002 { tabX += dt * 0.25; moving = true } else { tabX = tabXTarget }
-        if bgFade < 1 { bgFade = min(1, bgFade + 0.1); moving = true }
-        if abs(libYVel) > 0.3 { libY += libYVel; libYVel *= 0.94; clampLibY(); moving = true } else { libYVel = 0 }
-        if settingsOpen && !setDrag {
-            let f = CGFloat(max(0.5, min(3, (link?.targetTimestamp ?? 0) - (link?.timestamp ?? 0)) * 60))
-            let mx = spMax
-            if setY < 0 || setY > mx {          // past an end: it stretches, then springs back (like Android)
-                let bound = setY < 0 ? 0 : mx
-                setVel *= pow(0.5, f)
-                setY += setVel * f; setY += (bound - setY) * min(1, 0.16 * f)
-                if abs(setY - bound) < 0.3 { setY = bound; setVel = 0 } else { moving = true }
-            } else if abs(setVel) > 0.25 {
-                setY += setVel * f; setVel *= pow(0.95, f); moving = true
-            } else { setVel = 0 }
+
+    /// a flick: it glides and slows; past an end it stretches and springs back (like Android). pos and vel are in points and points per second.
+    private func phys(_ pos: inout CGFloat, _ vel: inout CGFloat, _ lo: CGFloat, _ hi: CGFloat, _ f: CGFloat) -> Bool {
+        let dt = f / 60
+        if pos < lo || pos > hi {
+            let b = pos < lo ? lo : hi
+            vel *= pow(0.5, f); pos += vel * dt; pos += (b - pos) * min(1, 0.16 * f)
+            if abs(pos - b) < 0.3 && abs(vel) < 8 { pos = b; vel = 0; return false }
+            return true
         }
-        if bootAt > 0 { moving = true }
-        if toast != nil { if CACurrentMediaTime() > toastUntil { toast = nil }; moving = true }
-        if moving { setNeedsDisplay() } else { link?.invalidate(); link = nil; setNeedsDisplay() }
+        if abs(vel) > 14 { pos += vel * dt; vel *= pow(0.95, f); return true }
+        vel = 0; return false
+    }
+
+    @objc private func step(_ l: CADisplayLink) {
+        let dtRaw = CGFloat(l.targetTimestamp - l.timestamp)
+        let dt = dtRaw > 0 ? min(dtRaw, 0.05) : 1 / 60
+        let f = dt * 60
+        var moving = false
+        let n = homeCount
+        if tab == 0 && !homeDrag && !settingsOpen {
+            if let g = homeGoal {
+                let diff = CGFloat(g) - scroll
+                if abs(diff) > 0.0008 { scroll += diff * (1 - pow(0.8, f)); moving = true } else { scroll = CGFloat(g); homeGoal = nil }
+            } else if abs(homeVel) > 1.0 {
+                scroll += homeVel * dt; homeVel *= exp(-3.0 * dt)
+                if scroll < 0 || scroll > CGFloat(n - 1) { scroll = max(0, min(CGFloat(n - 1), scroll)); homeVel = 0 }
+                moving = true
+            } else {
+                homeVel = 0
+                let t = scroll.rounded(), diff = t - scroll
+                if abs(diff) > 0.0008 { scroll += diff * (1 - pow(0.8, f)); moving = true } else { scroll = t }
+            }
+            syncSel()
+        }
+        let dtab = tabXTarget - tabX
+        if abs(dtab) > 0.002 { tabX += dtab * (1 - pow(0.75, f)); moving = true; needsHud = true } else if tabX != tabXTarget { tabX = tabXTarget; needsHud = true }
+        if settingsOpen && !setDrag { if phys(&setY, &setVel, 0, spMax, f) { moving = true } }
+        if tab == 1 && !libDrag && !settingsOpen { if phys(&libY, &libVel, 0, maxLibY, f) { moving = true } }
+        if bootAt > 0 { moving = true; needsHud = true }
+        if toast != nil { if CACurrentMediaTime() > toastUntil { toast = nil }; moving = true; needsHud = true }
+        layoutAll()
+        if needsHud { needsHud = false; hud.setNeedsDisplay() }
+        if !moving { link?.invalidate(); link = nil }
+    }
+
+    /// the selected game follows the row's position
+    private func syncSel() {
+        let near = max(0, min(homeCount - 1, Int(scroll.rounded())))
+        if near != homeSel {
+            homeSel = near
+            bgCur = home.indices.contains(near) ? home[near] : nil
+            setGround(animated: true); tick.impactOccurred(intensity: 0.5); needsHud = true
+        }
+    }
+
+    private func layoutAll() {
+        guard W > 0 else { return }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        let ho = Float(max(0, min(1, 1 - tabX * 2))), lo = Float(max(0, min(1, tabX * 2 - 1)))
+        homeRoot.opacity = ho; homeRoot.isHidden = settingsOpen || ho < 0.01
+        libRoot.opacity = lo; libRoot.isHidden = settingsOpen || lo < 0.01
+        if !homeRoot.isHidden { layoutHome() }
+        if !libRoot.isHidden { layoutLibTiles() }
+        layoutSettingsLayers()
+        CATransaction.commit()
+    }
+
+    // MARK: the ground (the game's colour, and the dark fades over it)
+    private var overlayImg: UIImage?
+    private func overlayImage() -> UIImage {
+        if let i = overlayImg { return i }
+        let fmt = UIGraphicsImageRendererFormat(); fmt.opaque = false; fmt.scale = nativeScale
+        let size = bounds.size
+        let img = UIGraphicsImageRenderer(size: size, format: fmt).image { _ in
+            let all = CGRect(origin: .zero, size: size)
+            argb(0xE0000000).setFill(); UIRectFill(all)
+            vGradient(all, [argb(0x00000000), argb(0x1A000000), argb(0x73000000), argb(0xE6000000)], [0, 0.3, 0.65, 1])
+            hGradient(CGRect(x: 0, y: 0, width: size.width * 0.70, height: size.height), [argb(0x40000000), argb(0x1A000000), argb(0x00000000)], [0, 0.4, 1])
+        }
+        overlayImg = img
+        return img
+    }
+    /// the colour behind everything follows the selected game, fading from the last one
+    private func setGround(animated: Bool) {
+        let new = bgCur.map { argb(systemColor($0.systemId)).withAlphaComponent(150.0 / 255).cgColor }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        colPrev.backgroundColor = colCur.backgroundColor; colPrev.opacity = colCur.opacity > 0 ? 1 : 0
+        colCur.backgroundColor = new
+        colCur.removeAllAnimations()
+        colCur.opacity = new == nil ? 0 : 1
+        CATransaction.commit()
+        if animated && new != nil {
+            let a = CABasicAnimation(keyPath: "opacity"); a.fromValue = 0; a.toValue = 1; a.duration = 0.25
+            colCur.add(a, forKey: "fade")
+            let b = CABasicAnimation(keyPath: "opacity"); b.fromValue = 1; b.toValue = 0; b.duration = 0.25
+            CATransaction.begin(); CATransaction.setDisableActions(true); colPrev.opacity = 0; CATransaction.commit()
+            colPrev.add(b, forKey: "fade")
+        } else { CATransaction.begin(); CATransaction.setDisableActions(true); colPrev.opacity = 0; CATransaction.commit() }
     }
 
     // MARK: drawing helpers
@@ -385,37 +522,11 @@ final class LauncherView: UIView {
         }
     }
 
-    // MARK: background
-    private var overlayImg: UIImage?
-    private var overlaySize = CGSize.zero
-    /// everything dark that lies over the game\u{2019}s colours (the dark layer and the two fades): made once per screen size, then just placed
-    private func overlayImage() -> UIImage {
-        if let i = overlayImg, overlaySize == bounds.size { return i }
-        let fmt = UIGraphicsImageRendererFormat(); fmt.opaque = false; fmt.scale = contentScaleFactor
-        let size = bounds.size
-        let img = UIGraphicsImageRenderer(size: size, format: fmt).image { _ in
-            let all = CGRect(origin: .zero, size: size)
-            argb(0xE0000000).setFill(); UIRectFill(all)
-            vGradient(all, [argb(0x00000000), argb(0x1A000000), argb(0x73000000), argb(0xE6000000)], [0, 0.3, 0.65, 1])
-            vGradient(all, [argb(0x55000000), argb(0x22000000), argb(0xEE000000)], [0, 0.35, 1])
-        }
-        overlayImg = img; overlaySize = size
-        return img
-    }
-    private func drawBackground(k: CGFloat, homeFade: Bool) {
-        argb(0xFF0B0D12).setFill(); UIRectFill(bounds)
-        for (g, a) in [(bgPrev, 1 - bgFade), (bgCur, bgFade)] {
-            guard let g = g, a > 0.01 else { continue }
-            argb(systemColor(g.systemId)).withAlphaComponent(a * 150 / 255).setFill(); UIRectFill(bounds)
-        }
-        overlayImage().draw(in: bounds)
-    }
-
     // MARK: cards (drawn once into a picture, then placed)
     private func cardImage(_ g: Game, _ w: CGFloat, _ h: CGFloat) -> UIImage {
         let key = "\(g.id)|\(Int(w))|\(Int(h))|\(Art.shared.image(g) == nil ? 0 : 1)"
         if let i = cardCache[key] { return i }
-        let fmt = UIGraphicsImageRendererFormat(); fmt.opaque = false; fmt.scale = contentScaleFactor
+        let fmt = UIGraphicsImageRendererFormat(); fmt.opaque = false; fmt.scale = nativeScale
         let img = UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: fmt).image { _ in
             let rad = 8 * u
             if let art = Art.shared.image(g) {          // box art: filled in, cropped to the card
@@ -446,7 +557,7 @@ final class LauncherView: UIView {
     private func allTileImage(_ w: CGFloat, _ h: CGFloat) -> UIImage {
         let key = "all|\(Int(w))|\(Int(h))"
         if let i = cardCache[key] { return i }
-        let fmt = UIGraphicsImageRendererFormat(); fmt.opaque = false; fmt.scale = contentScaleFactor
+        let fmt = UIGraphicsImageRendererFormat(); fmt.opaque = false; fmt.scale = nativeScale
         let img = UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: fmt).image { _ in
             rrect(CGRect(x: 0, y: 0, width: w, height: h), 8 * u, argb(0x40FFFFFF))
             let labelH = w * 0.15
@@ -472,93 +583,102 @@ final class LauncherView: UIView {
         p.close(); argb(0xFFFFC93C).setFill(); p.fill()
     }
 
-    // MARK: Home
+    // MARK: tiles (cards and headings on the move)
+    private func makeTile(_ parent: CALayer, ring: Bool) -> Tile {
+        let t = Tile(); t.contentsScale = nativeScale
+        if ring { let r = CALayer(); r.contentsScale = nativeScale; r.isHidden = true; t.addSublayer(r); t.ring = r }
+        parent.addSublayer(t)
+        return t
+    }
+    private func setImg(_ t: Tile, _ img: UIImage) {
+        if t.img !== img { t.img = img; t.contents = img.cgImage; t.contentsScale = img.scale }
+    }
+    private func ringImage(_ w: CGFloat, _ h: CGFloat) -> UIImage {
+        let key = "ring|\(Int(w))|\(Int(h))"
+        if let i = cardCache[key] { return i }
+        let m = 6 * u
+        let fmt = UIGraphicsImageRendererFormat(); fmt.opaque = false; fmt.scale = nativeScale
+        let img = UIGraphicsImageRenderer(size: CGSize(width: w + 2 * m, height: h + 2 * m), format: fmt).image { _ in
+            accentRing(CGRect(x: m - 2.6 * u, y: m - 2.6 * u, width: w + 5.2 * u, height: h + 5.2 * u), 10.6 * u, 3.2 * u)
+        }
+        cardCache[key] = img
+        return img
+    }
+    private func setRing(_ t: Tile, show: Bool, _ w: CGFloat, _ h: CGFloat) {
+        guard let r = t.ring else { return }
+        r.isHidden = !show
+        if show { let m = 6 * u; r.frame = CGRect(x: -m, y: -m, width: w + 2 * m, height: h + 2 * m); r.contents = ringImage(w, h).cgImage }
+    }
+
+    // MARK: Home (the row: the selected game at the left, the rest following)
     private var homeCount: Int { home.count + 1 }            // the games + "All Games"
+    private func rowLeft(_ base: CGFloat) -> CGFloat { edge + base * 0.16 }          // only a sliver of the game before shows; never under the camera
     private func detail(_ g: Game) -> String {
         var parts = [sysName(g)]
         let m = GameStats.shared.minutes(g.id)
         if m > 0 { parts.append(playTimeText(m)) }
         let lp = GameStats.shared.lastPlayed(g.id)
         if lp > 0 { parts.append(agoText(lp)) }
-        return parts.joined(separator: " • ")
+        return parts.joined(separator: " \u{2022} ")
     }
 
-    private func drawHome(_ alpha: CGFloat) {
-        guard alpha > 0.01 else { return }
+    private func layoutHome() {
         homeCardRects.removeAll()
+        if games.isEmpty { homeTiles.values.forEach { $0.removeFromSuperlayer() }; homeTiles.removeAll(); return }
+        let cw = cardW, ch = cardH, n = homeCount
+        let cy = (H - barH - 8 * u) - ch / 2
+        let sp = cw * 0.92, left = rowLeft(cw)
+        var seen = Set<Int>()
+        for i in 0..<n {
+            let d = CGFloat(i) - scroll
+            if abs(d) > 9 { continue }
+            let e = max(0, 1 - abs(d)), k = 0.86 + 0.14 * e
+            let sgn: CGFloat = d < 0 ? -1 : (d > 0 ? 1 : 0)
+            let cx = left + cw / 2 + d * sp + sgn * min(abs(d), 1) * cw * 0.1
+            let cyk = cy + ch * (1 - k) / 2
+            if cx + cw * k / 2 < -20 || cx - cw * k / 2 > W + 20 { continue }
+            seen.insert(i)
+            let t = homeTiles[i] ?? { let nt = makeTile(homeRoot, ring: true); homeTiles[i] = nt; return nt }()
+            setImg(t, i < home.count ? cardImage(home[i], cw, ch) : allTileImage(cw, ch))
+            t.bounds = CGRect(x: 0, y: 0, width: cw, height: ch)
+            t.position = CGPoint(x: cx, y: cyk)
+            t.transform = CATransform3DMakeScale(k, k, 1)
+            t.zPosition = -abs(d)
+            setRing(t, show: i == homeSel, cw, ch)
+            homeCardRects[i] = CGRect(x: cx - cw * k / 2, y: cyk - ch * k / 2, width: cw * k, height: ch * k)
+        }
+        for (i, t) in homeTiles where !seen.contains(i) { t.removeFromSuperlayer(); homeTiles[i] = nil }
+    }
+
+    private func drawHomeHUD(_ alpha: CGFloat) {
+        guard alpha > 0.01 else { return }
         let c = ctx
         c.saveGState(); c.setAlpha(alpha)
-        let cw = cardW, ch = cardH
-        let top = topH
-        let cardBot = H - barH - 8 * u
-        let cy = cardBot - ch / 2
-        let n = homeCount
         if games.isEmpty { drawEmpty(); c.restoreGState(); return }
-        let order = (0..<n).filter { abs(CGFloat($0) - scroll) < 7 }.sorted { abs(CGFloat($0) - scroll) > abs(CGFloat($1) - scroll) }
-        for i in order {
-            let d = CGFloat(i) - scroll
-            let e = max(0, 1 - abs(d))
-            let k = 0.86 + 0.14 * e
-            let img = i < home.count ? cardImage(home[i], cw, ch) : allTileImage(cw, ch)
-            let box = placeDrum(img, d, cw * k, ch * k, W / 2, cy, cw)
-            homeCardRects[i] = box
-            if i == homeSel && e > 0.5 {
-                accentRing(CGRect(x: box.minX - 2.6 * u, y: cy - ch * k / 2 - 2.6 * u, width: box.width + 5.2 * u, height: ch * k + 5.2 * u), 10.6 * u, 3.2 * u)
-            }
-        }
-        // name + details above the selected card
+        let cw = cardW, ch = cardH, top = topH
+        let cy = (H - barH - 8 * u) - ch / 2
         let g = home.indices.contains(homeSel) ? home[homeSel] : nil
         let nm = g.map { name($0) } ?? "All Games"
         let sub = g.map { detail($0) } ?? "\(lib.count) games in your library"
+        let tx = rowLeft(cw)
         let subY = cy - ch / 2 - 20 * u
         let titleY = max(top + 28 * u, subY - 24 * u)
         let subY2 = max(subY, titleY + 21 * u)
         let hf = font(31 * u, .heavy)
-        text(ellipsize(nm, hf, W - 60 * u), W / 2, titleY, hf, .white, align: 1, shadow: true)
+        text(ellipsize(nm, hf, W - tx - 30 * u), tx, titleY, hf, .white, shadow: true)
         let sf = font(14 * u, .semibold)
-        text(ellipsize(sub, sf, W - 60 * u), W / 2, subY2, sf, argb(0xE6FFFFFF), align: 1)
+        text(ellipsize(sub, sf, W - tx - 30 * u), tx, subY2, sf, argb(0xE6FFFFFF))
         // Play / Options in the bottom strip
         let bh = 26 * u
         let by = H - barH / 2 - bh / 2 - barLift
         let l0 = g == nil ? "Open Library" : "Play", l1 = "Options"
         let pf = font(13 * u, .medium)
         let w0 = measure(l0, pf) + 44 * u, w1 = measure(l1, pf) + 44 * u
-        let bx = edge
+        let bx = tx
         homeBtn[0] = CGRect(x: bx, y: by, width: w0, height: bh)
         pill(homeBtn[0], l0, primary: true)
         if g != nil { homeBtn[1] = CGRect(x: bx + w0 + 8 * u, y: by, width: w1, height: bh); pill(homeBtn[1], l1, primary: false) } else { homeBtn[1] = .zero }
         c.restoreGState()
-    }
-
-    /// One card on the drum: a big, gently curved cylinder. Each card is cut into thin strips, each with its own height, so it turns away from the middle.
-    private func placeDrum(_ img: UIImage, _ d: CGFloat, _ w: CGFloat, _ h: CGFloat, _ cx: CGFloat, _ cy: CGFloat, _ base: CGFloat) -> CGRect {
-        let R = base * 7, f = base * 3.2, stepA = base * 1.06 / R
-        let a = d * stepA, half = (w / 2) / R
-        func z(_ t: CGFloat) -> CGFloat { R * (1 - cos(t)) }
-        func px(_ t: CGFloat) -> CGFloat { cx + R * sin(t) * f / (f + z(t)) }
-        func sc(_ t: CGFloat) -> CGFloat { f / (f + z(t)) }
-        let lo = px(a - half), hi = px(a + half)
-        if hi < -4 * u || lo > W + 4 * u { return CGRect(x: lo, y: cy - h / 2, width: max(0, hi - lo), height: h) }          // (off the screen: nothing to draw)
-        let strips = 10
-        var minX = CGFloat.greatestFiniteMagnitude, maxX = -CGFloat.greatestFiniteMagnitude
-        let cg = img.cgImage
-        let pw = CGFloat(cg?.width ?? 1), ph = CGFloat(cg?.height ?? 1)
-        for j in 0..<strips {
-            let t0 = (a - half) + 2 * half * CGFloat(j) / CGFloat(strips)
-            let t1 = (a - half) + 2 * half * CGFloat(j + 1) / CGFloat(strips)
-            let x0 = px(t0), x1 = px(t1)
-            let s = (sc(t0) + sc(t1)) / 2
-            let sw = x1 - x0
-            if sw <= 0 { continue }
-            minX = min(minX, x0); maxX = max(maxX, x1)
-            if x1 < 0 || x0 > W { continue }
-            let hh = h * s
-            let dest = CGRect(x: x0 - 0.3, y: cy - hh / 2, width: sw + 0.6, height: hh)
-            // this strip\u{2019}s part of the picture, cut out and placed (no clipping, no drawing the whole picture again for every strip)
-            let src = CGRect(x: floor(pw * CGFloat(j) / CGFloat(strips)), y: 0, width: ceil(pw / CGFloat(strips)) + 1, height: ph)
-            if let cg = cg, let part = cg.cropping(to: src) { UIImage(cgImage: part, scale: img.scale, orientation: .up).draw(in: dest) }
-        }
-        return CGRect(x: minX, y: cy - h / 2, width: max(0, maxX - minX), height: h)
     }
 
     private func drawEmpty() {
@@ -572,43 +692,79 @@ final class LauncherView: UIView {
         homeBtn[1] = .zero
     }
 
+
     // MARK: Library
-    private func drawLibrary(_ alpha: CGFloat) {
-        guard alpha > 0.01 else { return }
+    private func libCardImage(_ g: Game, _ w: CGFloat, _ h: CGFloat) -> UIImage {
+        let key = "L|\(g.id)|\(Int(w))|\(Int(h))|\(Art.shared.image(g) == nil ? 0 : 1)"
+        if let i = cardCache[key] { return i }
+        let fmt = UIGraphicsImageRendererFormat(); fmt.opaque = false; fmt.scale = nativeScale
+        let img = UIGraphicsImageRenderer(size: CGSize(width: w, height: h + 24 * u), format: fmt).image { _ in
+            cardImage(g, w, h).draw(in: CGRect(x: 0, y: 0, width: w, height: h))
+            let sf = font(13.5 * u, .semibold)
+            text(ellipsize(name(g), sf, w), 0, h + 17 * u, sf, argb(0xE0FFFFFF))
+        }
+        cardCache[key] = img
+        return img
+    }
+    private func headImage(_ header: String) -> UIImage {
+        let key = "H|\(header)|\(Int(W))"
+        if let i = cardCache[key] { return i }
+        let fmt = UIGraphicsImageRendererFormat(); fmt.opaque = false; fmt.scale = nativeScale
+        let x0 = libX0
+        let img = UIGraphicsImageRenderer(size: CGSize(width: W, height: libHdrH), format: fmt).image { _ in
+            let parts = header.components(separatedBy: "\u{0}")
+            let bf = font(17 * u, .bold)
+            text(parts[0], x0, 24 * u, bf, .white)
+            text(parts.count > 1 ? parts[1] : "", x0 + measure(parts[0], bf) + 9 * u, 24 * u, font(13 * u, .medium), argb(0x99FFFFFF))
+            rect(CGRect(x: x0, y: 31 * u, width: W - 2 * x0, height: 1.2 * u), argb(0x26FFFFFF))
+        }
+        cardCache[key] = img
+        return img
+    }
+
+    private func layoutLibTiles() {
         libCardRects.removeAll()
-        let c = ctx
-        c.saveGState(); c.setAlpha(alpha)
         let gy = topH + libHeaderGap
-        c.saveGState(); c.clip(to: CGRect(x: 0, y: gy, width: W, height: H - gy))
         let cw = libCardW, ch = libCardH, x0 = libX0
-        for row in lrows {
-            let ry = gy + 6 * u + row.y - libY
-            if ry > H || ry + (row.header != nil ? libHdrH : libRowH) < gy { continue }
+        var seenC = Set<Int>(), seenH = Set<Int>()
+        for (ri, row) in lrows.enumerated() {
+            let ry = 6 * u + row.y - libY
+            let rh = row.header != nil ? libHdrH : libRowH
+            if ry > H - gy || ry + rh < 0 { continue }
             if let h = row.header {
-                let parts = h.components(separatedBy: "\u{0}")
-                let bf = font(17 * u, .bold)
-                text(parts[0], x0, ry + 24 * u, bf, .white)
-                text(parts.count > 1 ? parts[1] : "", x0 + measure(parts[0], bf) + 9 * u, ry + 24 * u, font(13 * u, .medium), argb(0x99FFFFFF))
-                rect(CGRect(x: x0, y: ry + 31 * u, width: W - 2 * x0, height: 1.2 * u), argb(0x26FFFFFF))
+                seenH.insert(ri)
+                let t = libHeads[ri] ?? { let nt = makeTile(libRoot, ring: false); libHeads[ri] = nt; return nt }()
+                setImg(t, headImage(h))
+                t.bounds = CGRect(x: 0, y: 0, width: W, height: libHdrH)
+                t.position = CGPoint(x: W / 2, y: ry + libHdrH / 2)
                 continue
             }
             for k in 0..<row.count {
                 let i = row.start + k
                 let x = x0 + CGFloat(k) * (cw + libGap)
-                let r = CGRect(x: x, y: ry, width: cw, height: ch)
-                libCardRects[i] = r
-                cardImage(lib[i], cw, ch).draw(in: r)
-                if i == libSel { accentRing(r.insetBy(dx: -2.6 * u, dy: -2.6 * u), 10.6 * u, 3.2 * u) }
-                let sf = font(13.5 * u, .semibold)
-                text(ellipsize(name(lib[i]), sf, cw), x, ry + ch + 17 * u, sf, i == libSel ? .white : argb(0xE0FFFFFF))
+                seenC.insert(i)
+                let t = libTiles[i] ?? { let nt = makeTile(libRoot, ring: true); libTiles[i] = nt; return nt }()
+                setImg(t, libCardImage(lib[i], cw, ch))
+                t.bounds = CGRect(x: 0, y: 0, width: cw, height: ch + 24 * u)
+                t.position = CGPoint(x: x + cw / 2, y: ry + (ch + 24 * u) / 2)
+                setRing(t, show: i == libSel, cw, ch)
+                libCardRects[i] = CGRect(x: x, y: gy + ry, width: cw, height: ch)
             }
         }
-        c.restoreGState()
+        for (i, t) in libTiles where !seenC.contains(i) { t.removeFromSuperlayer(); libTiles[i] = nil }
+        for (i, t) in libHeads where !seenH.contains(i) { t.removeFromSuperlayer(); libHeads[i] = nil }
+    }
+
+    private func drawLibraryHUD(_ alpha: CGFloat) {
+        guard alpha > 0.01 else { return }
+        let c = ctx
+        c.saveGState(); c.setAlpha(alpha)
+        let gy = topH + libHeaderGap
         if lib.isEmpty { text("No games here", W / 2, gy + 80 * u, font(16 * u, .medium), .white, align: 1) }
         // floating buttons, bottom right
         let title = filter == nil ? "All Games" : (Systems.byId(filter!)?.title ?? "Games")
-        let fl = "\(title) • \(lib.count)"
-        let sl = "Sort: " + ["A–Z", "Newest system", "Recent"][sortMode]
+        let fl = "\(title) \u{2022} \(lib.count)"
+        let sl = "Sort: " + ["A\u{2013}Z", "Console", "Recent"][sortMode]
         let bh = 32 * u, right = W - libSide, bot = H - 12 * u
         let ff = font(13 * u, .medium)
         let fw = measure(fl, ff) + 30 * u, sw = measure(sl, ff) + 30 * u
@@ -712,7 +868,12 @@ final class LauncherView: UIView {
         if col > 0 { y += th + gap }
         return (out, y)
     }
-    private var spMax: CGFloat { max(0, spLayout(setCats[min(setCat, 5)].1).1 - (H - spTop - 14 * u)) }
+    private var spMax: CGFloat { max(0, setTotalH - (H - spTop - 14 * u)) }
+    private var setTotalH: CGFloat = 0
+    private var setItemsCur: [SetItem] = []
+    private var setLay: [CGPoint] = []
+    private var setPageImg: UIImage?
+    private var setPageKey = -1
 
     /// what was behind Settings when it opened, small and blurred (made once, so the page stays quick)
     private func snapBehind() {
@@ -721,8 +882,7 @@ final class LauncherView: UIView {
         let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1; fmt.opaque = true
         let small = UIGraphicsImageRenderer(size: CGSize(width: sw, height: sh), format: fmt).image { r in
             r.cgContext.scaleBy(x: sw / W, y: sh / H)
-            drawBackground(k: tab == 0 ? 1 : 0.8, homeFade: true)
-            if tabX < 0.5 { drawHome(1 - tabX * 2) } else { drawLibrary(tabX * 2 - 1) }
+            layer.render(in: r.cgContext)
         }
         if let ci = CIImage(image: small), let f = CIFilter(name: "CIGaussianBlur") {
             f.setValue(ci.clampedToExtent(), forKey: kCIInputImageKey); f.setValue(3, forKey: kCIInputRadiusKey)
@@ -733,29 +893,51 @@ final class LauncherView: UIView {
     private static let ciCtx = CIContext()
     private var setBg: UIImage?
 
-    private func openSettings() { snapBehind(); setPageImg = nil; settingsOpen = true; setY = 0; setVel = 0; kick() }
-    private func closeSettings() { settingsOpen = false; kick() }
+    private func openSettings() { snapBehind(); setPageImg = nil; settingsOpen = true; setY = 0; setVel = 0; needsHud = true; kick() }
+    private func closeSettings() { settingsOpen = false; needsHud = true; kick() }
+
+    /// the page's tiles, drawn once into a tall picture; scrolling only slides the picture
+    private func layoutSettingsLayers() {
+        setClip.isHidden = !settingsOpen
+        guard settingsOpen else { return }
+        let cats = setCats
+        let items = cats[min(setCat, cats.count - 1)].1
+        if setPageImg == nil || setPageKey != setCat {
+            let (lay, total) = spLayout(items)
+            setItemsCur = items; setLay = lay; setTotalH = total
+            let fmt = UIGraphicsImageRendererFormat(); fmt.opaque = false; fmt.scale = min(nativeScale, 2)
+            let size = CGSize(width: W - spX0 + 6 * u, height: max(total, 1))
+            setPageImg = UIGraphicsImageRenderer(size: size, format: fmt).image { r in
+                r.cgContext.translateBy(x: -spX0, y: 0)
+                drawSetItems(items, lay, spTileW, spTileH)
+            }
+            setPageKey = setCat
+            setPageL.contents = setPageImg?.cgImage
+            setPageL.contentsScale = setPageImg?.scale ?? 2
+            setPageL.bounds = CGRect(origin: .zero, size: size)
+        }
+        setClip.frame = CGRect(x: spX0 - 6 * u, y: spTop - 6 * u, width: W - (spX0 - 6 * u), height: H - (spTop - 6 * u))
+        setPageL.position = CGPoint(x: 6 * u, y: 6 * u - setY)
+    }
 
     /// a person, solid: a round head over rounded shoulders (r = its half-height); the same shapes as on Android
     private func person(_ cx: CGFloat, _ cy: CGFloat, _ r: CGFloat) {
         UIColor.white.setFill()
         UIBezierPath(ovalIn: CGRect(x: cx - r * 0.4, y: cy - r * 0.42 - r * 0.4, width: r * 0.8, height: r * 0.8)).fill()
         let rf = CGRect(x: cx - r * 0.78, y: cy + r * 0.08, width: r * 1.56, height: r * 1.42)
-        let p = UIBezierPath()
+        let p = CGMutablePath()
         p.move(to: CGPoint(x: cx - r * 0.78, y: cy + r * 0.95))
-        p.addLine(to: CGPoint(x: rf.minX, y: rf.midY))
         let t = CGAffineTransform(translationX: rf.midX, y: rf.midY).scaledBy(x: rf.width / 2, y: rf.height / 2)
-        let arc = UIBezierPath(); arc.addArc(withCenter: .zero, radius: 1, startAngle: .pi, endAngle: 2 * .pi, clockwise: true); arc.apply(t)
-        p.append(arc)
-        p.addLine(to: CGPoint(x: cx + r * 0.78, y: cy + r * 0.95)); p.close()
-        p.fill()
+        p.addArc(center: .zero, radius: 1, startAngle: .pi, endAngle: 2 * .pi, clockwise: false, transform: t)          // (the arc joins the start point by itself)
+        p.addLine(to: CGPoint(x: cx + r * 0.78, y: cy + r * 0.95)); p.closeSubpath()
+        UIBezierPath(cgPath: p).fill()
     }
     private func evenOdd(_ build: (UIBezierPath) -> Void) { let p = UIBezierPath(); p.usesEvenOddFillRule = true; build(p); UIColor.white.setFill(); p.fill() }
     private func rr(_ r: CGRect, _ rad: CGFloat) -> UIBezierPath { UIBezierPath(roundedRect: r, cornerRadius: rad) }
     private func dot(_ x: CGFloat, _ y: CGFloat, _ r: CGFloat) -> UIBezierPath { UIBezierPath(ovalIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)) }
 
     /// the Settings sections' icons: solid white shapes, drawn exactly as Android does (palette, cartridge, controller, two people, screen and phone, person)
-    private func drawSetIcon(_ name: String, _ cx: CGFloat, _ cy: CGFloat, _ s: CGFloat) {
+    private func drawSetIcon(_ name: String, _ cx: CGFloat, _ cy: CGFloat, _ s: CGFloat, sel: Bool) {
         let h = s / 2
         switch name {
         case "Appearance":
@@ -790,14 +972,13 @@ final class LauncherView: UIView {
             UIBezierPath(rect: CGRect(x: cx - h * 0.45, y: cy + h * 0.3, width: h * 0.35, height: h * 0.3)).fill()
             rr(CGRect(x: cx - h * 0.7, y: cy + h * 0.6, width: h * 0.85, height: h * 0.15), h * 0.07).fill()
             let ph = CGRect(x: cx + h * 0.42, y: cy - h * 0.38, width: h * 0.6, height: h * 1.26)
-            argb(0xFF16181F).setFill(); rr(ph.insetBy(dx: -h * 0.1, dy: -h * 0.1), h * 0.2).fill()
+            argb(sel ? 0xFF3C3D41 : 0xFF1E2025).setFill(); rr(ph.insetBy(dx: -h * 0.1, dy: -h * 0.1), h * 0.2).fill()
             UIColor.white.setFill(); rr(ph, h * 0.14).fill()
         default: person(cx, cy + h * 0.02, h)
         }
     }
 
-    private func drawSettings() {
-        let c = ctx
+    private func drawSettingsHUD() {
         if let b = setBg { b.draw(in: bounds); argb(0xEB0B0D12).setFill() } else { argb(0xF70B0D12).setFill() }
         UIRectFill(bounds)
         text("Settings", setL, 42 * u + 8 * u, font(22 * u, .bold), .white)
@@ -809,7 +990,7 @@ final class LauncherView: UIView {
         xp.move(to: CGPoint(x: xx + 8 * u, y: xy - 8 * u)); xp.addLine(to: CGPoint(x: xx - 8 * u, y: xy + 8 * u)); xp.stroke()
         settingsBack = CGRect(x: xx - 24 * u, y: xy - 24 * u, width: 48 * u, height: 48 * u)
         let cats = setCats
-        catRects = []; tileRects = []
+        catRects = []
         let pitch = min(54 * u, (H - spTop - 10 * u) / CGFloat(cats.count))
         for (i, cat) in cats.enumerated() {
             let y = spTop + CGFloat(i) * pitch, rh = pitch - 4 * u
@@ -817,33 +998,22 @@ final class LauncherView: UIView {
             catRects.append(r)
             rrect(r, 14 * u, i == setCat ? argb(0x33FFFFFF) : argb(0x14FFFFFF))
             let isz = min(22 * u, rh * 0.5)
-            drawSetIcon(cat.0, setL + 6 * u + isz / 2, y + rh / 2, isz)
+            drawSetIcon(cat.0, setL + 6 * u + isz / 2, y + rh / 2, isz, sel: i == setCat)
             let f = font((rh < 40 * u ? 14 : 15.5) * u, .medium)
             text(ellipsize(cat.0, f, spSideW - (14 * u + isz) - 4 * u), setL + 14 * u + isz, y + rh / 2 + f.pointSize * 0.35, f, .white)
         }
-        let items = cats[min(setCat, cats.count - 1)].1
-        let (lay, total) = spLayout(items)
-        let tw = spTileW, th = spTileH
-        for (i, it) in items.enumerated() where !it.head {
-            tileRects.append((CGRect(x: lay[i].x, y: spTop + lay[i].y - setY, width: tw, height: th), i))
-        }
-        // the page is drawn once into a tall picture; scrolling only slides the picture (that is what keeps it smooth)
-        if setPageImg == nil || setPageKey != setCat || setPageW != W {
-            let fmt = UIGraphicsImageRendererFormat(); fmt.opaque = false; fmt.scale = contentScaleFactor
-            let size = CGSize(width: W - spX0 + 6 * u, height: max(total, 1))
-            setPageImg = UIGraphicsImageRenderer(size: size, format: fmt).image { r in
-                r.cgContext.translateBy(x: -spX0, y: 0)
-                drawSetItems(items, lay, tw, th)
-            }
-            setPageKey = setCat; setPageW = W
-        }
-        c.saveGState(); c.clip(to: CGRect(x: spX0 - 6 * u, y: spTop - 6 * u, width: W, height: H))
-        setPageImg?.draw(at: CGPoint(x: spX0, y: spTop - setY))
-        c.restoreGState()
     }
-    private var setPageImg: UIImage?
-    private var setPageKey = -1
-    private var setPageW: CGFloat = 0
+
+    // MARK: draw (only the words, buttons and top bar: the cards and the Settings tiles are layers)
+    private func drawHUD() {
+        guard W > 0 else { return }
+        if settingsOpen { drawSettingsHUD(); drawToast(); drawBoot(); return }
+        if tabX < 0.5 { drawHomeHUD(1 - tabX * 2) } else { drawLibraryHUD(tabX * 2 - 1) }
+        drawTopBar()
+        drawToast()
+        drawBoot()
+    }
+
     private func drawSetItems(_ items: [SetItem], _ lay: [CGPoint], _ tw: CGFloat, _ th: CGFloat) {
         for (i, it) in items.enumerated() {
             let x = lay[i].x, y = lay[i].y
@@ -884,18 +1054,6 @@ final class LauncherView: UIView {
         c.restoreGState()
     }
 
-    // MARK: draw
-    override func draw(_ rect: CGRect) {
-        guard W > 0 else { return }
-        drawBackground(k: tab == 0 ? 1 : 0.8, homeFade: true)
-        if settingsOpen { drawSettings(); drawToast(); drawBoot(); return }
-        if tabX > 0.001 && tabX < 0.999 || true {
-            if tabX < 0.5 { drawHome(1 - tabX * 2) } else { drawLibrary(tabX * 2 - 1) }
-        }
-        drawTopBar()
-        drawToast()
-        drawBoot()
-    }
     private func drawToast() {
         guard let t = toast else { return }
         let f = font(14 * u, .medium)
@@ -906,15 +1064,14 @@ final class LauncherView: UIView {
     }
 
     // MARK: touch
+    private func flushHud() { if needsHud { needsHud = false; hud.setNeedsDisplay() } }
     private func select(home i: Int) {
-        let n = homeCount
-        let j = max(0, min(n - 1, i))
-        if j != homeSel { bgPrev = bgCur; bgCur = home.indices.contains(j) ? home[j] : nil; bgFade = 0; tick.impactOccurred(intensity: 0.6) }
-        homeSel = j; scrollTarget = CGFloat(j); kick()
+        let j = max(0, min(homeCount - 1, i))
+        homeGoal = j; homeVel = 0; kick()
     }
     private func openTab(_ t: Int) {
         settingsOpen = false
-        tab = t; tabXTarget = CGFloat(t); kick()
+        tab = t; tabXTarget = CGFloat(t); needsHud = true; kick()
     }
     private func play(_ g: Game) { onPlay?(g) }
 
@@ -926,31 +1083,31 @@ final class LauncherView: UIView {
             case .changed:
                 let over = setY < 0 || setY > spMax
                 setY -= t.y * (over ? 0.35 : 1); setY = max(-70 * u, min(spMax + 70 * u, setY))
-                gr.setTranslation(.zero, in: self); setNeedsDisplay()
-            case .ended, .cancelled: setDrag = false; setVel = -v.y / 60; kick()
+                gr.setTranslation(.zero, in: self); layoutAll()
+            case .ended, .cancelled: setDrag = false; setVel = -v.y; kick()
             default: break
             }
             return
         }
         if tab == 0 && tabX < 0.5 {
+            let spx = cardW * 0.92
             switch gr.state {
-            case .began: panStartScroll = scroll; scrollTarget = scroll
+            case .began: homeDrag = true; homeVel = 0; homeGoal = nil; panStartScroll = scroll
             case .changed:
-                scroll = max(0, min(CGFloat(homeCount - 1), panStartScroll - t.x / (cardW * 0.85)))
-                scrollTarget = scroll
-                let near = Int(scroll.rounded())
-                if near != homeSel && home.indices.contains(near) || near == home.count && near != homeSel { bgPrev = bgCur; bgCur = home.indices.contains(near) ? home[near] : nil; bgFade = 0; homeSel = near; tick.impactOccurred(intensity: 0.5) }
-                setNeedsDisplay(); kick()
+                scroll = max(0, min(CGFloat(homeCount - 1), panStartScroll - t.x / spx))
+                syncSel(); layoutAll(); flushHud()
             case .ended, .cancelled:
-                let target = (scroll - v.x / (cardW * 0.85) * 0.18).rounded()
-                select(home: Int(target))
+                homeDrag = false; homeVel = max(-14, min(14, -v.x / spx)); kick()
             default: break
             }
         } else if tab == 1 {
             switch gr.state {
-            case .began: libYVel = 0
-            case .changed: libY = max(0, min(maxLibY, libY - t.y)); gr.setTranslation(.zero, in: self); setNeedsDisplay()
-            case .ended, .cancelled: libYVel = -v.y / 60; kick()
+            case .began: libDrag = true; libVel = 0
+            case .changed:
+                let over = libY < 0 || libY > maxLibY
+                libY -= t.y * (over ? 0.35 : 1); libY = max(-70 * u, min(maxLibY + 70 * u, libY))
+                gr.setTranslation(.zero, in: self); layoutAll()
+            case .ended, .cancelled: libDrag = false; libVel = -v.y; kick()
             default: break
             }
         }
@@ -958,14 +1115,14 @@ final class LauncherView: UIView {
 
     @objc private func tap(_ gr: UITapGestureRecognizer) {
         let p = gr.location(in: self)
-        if bootAt > 0 { bootAt = 0; kick(); return }
+        if bootAt > 0 { bootAt = 0; needsHud = true; kick(); return }
         if settingsOpen {
             if settingsBack.contains(p) { closeSettings(); return }
-            for (i, r) in catRects.enumerated() where r.contains(p) { setCat = i; setY = 0; setVel = 0; kick(); return }
-            for (r, i) in tileRects where r.contains(p) {
-                let items = setCats[min(setCat, setCats.count - 1)].1
-                if items.indices.contains(i) { items[i].action?() }
-                return
+            for (i, r) in catRects.enumerated() where r.contains(p) { setCat = i; setY = 0; setVel = 0; needsHud = true; kick(); return }
+            let tw = spTileW, th = spTileH
+            for (i, it) in setItemsCur.enumerated() where !it.head && i < setLay.count {
+                let r = CGRect(x: setLay[i].x, y: spTop + setLay[i].y - setY, width: tw, height: th)
+                if r.contains(p) && p.y > spTop - 6 * u { it.action?(); return }
             }
             return
         }
@@ -983,7 +1140,7 @@ final class LauncherView: UIView {
             if sortRect.contains(p) { pickSort(); return }
             if filterRect.contains(p) { pickFilter(); return }
             for (i, r) in libCardRects where r.contains(p) {
-                if i == libSel { play(lib[i]) } else { libSel = i; tick.impactOccurred(intensity: 0.6); setNeedsDisplay() }
+                if i == libSel { play(lib[i]) } else { libSel = i; tick.impactOccurred(intensity: 0.6); kick() }
                 return
             }
         }
@@ -995,12 +1152,12 @@ final class LauncherView: UIView {
         if tab == 0 {
             for (i, r) in homeCardRects where r.contains(p) && home.indices.contains(i) { onOptions?(home[i]); return }
         } else {
-            for (i, r) in libCardRects where r.contains(p) { libSel = i; onOptions?(lib[i]); return }
+            for (i, r) in libCardRects where r.contains(p) { libSel = i; onOptions?(lib[i]); kick(); return }
         }
     }
 
     private func pickSort() {
-        onPickList?("Sort", ["A–Z", "Newest system", "Recent"]) { [weak self] i in self?.sortMode = i; self?.setPageImg = nil; self?.rebuild(); self?.libY = 0; self?.kick() }
+        onPickList?("Sort", ["A\u{2013}Z", "Console", "Recent"]) { [weak self] i in self?.sortMode = i; self?.setPageImg = nil; self?.rebuild(); self?.libY = 0; self?.kick() }
     }
     private func pickFilter() {
         let sys = Systems.all.filter { s in games.contains { $0.systemId == s.id } }
