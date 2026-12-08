@@ -25,6 +25,22 @@ enum Library {
     }
 
     /// which console a file is for: its type, or for a type several consoles use (.iso) the folder it's in
+    /// is a file with this name and exactly this size already in ArmPlay's folder? (then it isn't copied again)
+    static func hasCopy(_ name: String, _ size: Int64) -> Bool {
+        let fm = FileManager.default
+        guard let en = fm.enumerator(at: documents, includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey], options: [.skipsHiddenFiles]) else { return false }
+        let base = documents.path
+        for case let url as URL in en {
+            let rel = url.path.hasPrefix(base) ? String(url.path.dropFirst(base.count + 1)) : url.lastPathComponent
+            if rel == "Game Data" || rel.hasPrefix("Game Data/") { en.skipDescendants(); continue }
+            if url.lastPathComponent != name { continue }
+            let v = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey])
+            if v?.isDirectory == true { continue }
+            if Int64(v?.fileSize ?? -1) == size { return true }
+        }
+        return false
+    }
+
     private static let generic: Set<String> = ["zip", "7z", "bin", "gz", "img", "m3u", "ecm"]          // (file types too common to guess: only a console's folder name decides)
     private static func systemFor(_ rel: String, _ ext: String) -> SystemInfo? {
         let cands = Systems.all.filter { $0.extensions.contains(ext) }
