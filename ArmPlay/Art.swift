@@ -144,18 +144,25 @@ final class Art {
         func fail(_ r: String) -> Bool { whyLock.lock(); why[g.id] = r; whyLock.unlock(); return false }
         guard let name = pick(g, idx) else { return fail("no title match for \"\(titleOf(g))\" (key \(Art.key(titleOf(g))))") }
         var enc = CharacterSet.urlPathAllowed; enc.remove(charactersIn: "&+?#")
-        guard let n = name.addingPercentEncoding(withAllowedCharacters: enc), let l = lr.addingPercentEncoding(withAllowedCharacters: enc),
-              let url = URL(string: "https://thumbnails.libretro.com/\(l)/Named_Boxarts/\(n).png") else { return fail("bad address for \(name)") }
+        guard let n = name.addingPercentEncoding(withAllowedCharacters: enc), let l = lr.addingPercentEncoding(withAllowedCharacters: enc) else { return fail("bad address for \(name)") }
         _ = clean
-        var req = URLRequest(url: url); req.timeoutInterval = 20
-        let sem = DispatchSemaphore(value: 0)
+        // the set's own files on GitHub first (that is where the list came from: every name in it is there), then the thumbnails server
+        let repo = lr.replacingOccurrences(of: " ", with: "_")
+        var urls: [String] = ["master", "main"].map { "https://raw.githubusercontent.com/libretro-thumbnails/\(repo)/\($0)/Named_Boxarts/\(n).png" }
+        urls.append("https://thumbnails.libretro.com/\(l)/Named_Boxarts/\(n).png")
         var got: Data?; var status = 0; var err = ""
-        URLSession.shared.dataTask(with: req) { d, r, e in
-            status = (r as? HTTPURLResponse)?.statusCode ?? 0; err = e?.localizedDescription ?? ""
-            if status == 200, let d = d, d.count > 500, UIImage(data: d) != nil { got = d }
-            sem.signal()
-        }.resume()
-        sem.wait()
+        for u in urls {
+            guard let url = URL(string: u) else { continue }
+            var req = URLRequest(url: url); req.timeoutInterval = 20
+            let sem = DispatchSemaphore(value: 0)
+            URLSession.shared.dataTask(with: req) { d, r, e in
+                status = (r as? HTTPURLResponse)?.statusCode ?? 0; err = e?.localizedDescription ?? ""
+                if status == 200, let d = d, d.count > 500, UIImage(data: d) != nil { got = d }
+                sem.signal()
+            }.resume()
+            sem.wait()
+            if got != nil { break }
+        }
         if let d = got { try? d.write(to: file(g)); return true }
         return fail("download of \(name) failed (status \(status)\(err.isEmpty ? "" : ", " + err))")
     }

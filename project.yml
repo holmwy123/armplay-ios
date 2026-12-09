@@ -12,6 +12,9 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     TARGETED_DEVICE_FAMILY: "1,2"
     ENABLE_USER_SCRIPT_SANDBOXING: NO
+    STRIP_INSTALLED_PRODUCT: NO          # (keeps the function names in the app, so a crash report in the log says where it was)
+    STRIP_STYLE: debugging
+    COPY_PHASE_STRIP: NO
     SWIFT_OBJC_BRIDGING_HEADER: ArmPlay/ArmPlay-Bridging-Header.h
 targets:
   ArmPlay:
