@@ -243,7 +243,7 @@ final class LibretroHost {
         case "Mupen64Plus":          // no OpenGL here: the software renderer (Angrylion), and no JIT: the cached interpreter
             return ["mupen64plus-rdp-plugin": "angrylion", "mupen64plus-rsp-plugin": "hle", "mupen64plus-cpucore": "cached_interpreter"]
         case "Dolphin":              // no GPU path in the app yet and no JIT: Dolphin's software renderer, the cached interpreter, no DSP JIT, no fastmem
-            return ["dolphin_renderer": "Software", "dolphin_cpu_core": "5", "dolphin_dsp_jit": "disabled", "dolphin_fastmem": "disabled"]
+            return ["dolphin_renderer": "Software", "dolphin_cpu_core": "5", "dolphin_dsp_jit": "disabled", "dolphin_fastmem": "disabled", "dolphin_main_cpu_thread": "disabled"]
         default: return [:]
         }
     }

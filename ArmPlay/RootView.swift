@@ -18,6 +18,7 @@ struct LogView: View {
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } }
                     ToolbarItemGroup(placement: .topBarTrailing) {
+                        Button("Copy") { UIPasteboard.general.string = log.text }
                         Button("Clear") { log.clear() }
                         ShareLink(item: log.text)
                     }
