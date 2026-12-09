@@ -37,4 +37,5 @@ typedef bool (*retro_serialize_fn)(void *data, size_t size);
 typedef bool (*retro_unserialize_fn)(const void *data, size_t size);
 void armplay_log_line(const char *line);          // (defined in Log.swift)
 void *armplay_log_fn(void);                         // (LogBridge.c: the log function a core is given)
+void armplay_install_crash_handler(int fd);       // (LogBridge.c: crash reports with the fault address and registers)
 #endif

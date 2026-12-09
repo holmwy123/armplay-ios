@@ -37,14 +37,7 @@ enum CrashLog {
             try? FileManager.default.removeItem(at: url)
         }
         fd = open(url.path, O_WRONLY | O_CREAT | O_TRUNC, 0o644)
-        for sig in [SIGSEGV, SIGBUS, SIGABRT, SIGILL, SIGFPE, SIGTRAP] {
-            signal(sig) { s in
-                var buf = [UnsafeMutableRawPointer?](repeating: nil, count: 64)
-                let msg = "signal \(s)\n"; _ = msg.withCString { write(CrashLog.fd, $0, strlen($0)) }
-                let n = backtrace(&buf, 64); backtrace_symbols_fd(&buf, n, CrashLog.fd)
-                signal(s, SIG_DFL); raise(s)
-            }
-        }
+        armplay_install_crash_handler(fd)
     }
 }
 
