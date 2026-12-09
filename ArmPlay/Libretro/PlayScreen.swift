@@ -9,8 +9,6 @@ final class PlayViewController: UIViewController {
     private var host: LibretroHost?
     private let screen = UIView()
     private let pad = TouchPadView()
-    private let close = UIButton(type: .system)
-    private let home = UIButton(type: .system)
     private var aspect: CGFloat = 4.0 / 3.0
     var onClose: (() -> Void)?
 
@@ -28,23 +26,12 @@ final class PlayViewController: UIViewController {
         screen.backgroundColor = .black
         view.addSubview(screen)
         view.addSubview(pad)
-        // as on Android: a round menu button (top right) opens the menu with the save states; the round Home button (bottom left)
-        // goes back to ArmPlay's home when tapped (the game is kept where it is) and opens the quick menu when held
-        for (b, glyph, size) in [(close, "\u{2261}", CGFloat(26)), (home, "\u{2302}", CGFloat(26))] {
-            b.setTitle(glyph, for: .normal)
-            b.titleLabel?.font = .systemFont(ofSize: size, weight: .bold)
-            b.setTitleColor(.white, for: .normal)
-            b.backgroundColor = UIColor(white: 0.55, alpha: 0.6)
-            b.layer.cornerRadius = 22
-            view.addSubview(b)
-        }
-        close.addTarget(self, action: #selector(openMenu), for: .touchUpInside)
-        home.addTarget(self, action: #selector(goHome), for: .touchUpInside)
-        let hold = UILongPressGestureRecognizer(target: self, action: #selector(showQuick))
-        hold.minimumPressDuration = 0.55
-        home.addGestureRecognizer(hold)
-        pad.layout = TouchPadView.layout(for: sys.id)
+        pad.configure(for: sys.id)
         pad.onChange = { [weak self] held in self?.host?.touchMask = held }
+        pad.onAnalog = { [weak self] a in self?.host?.touchAnalog = a }
+        pad.onMenu = { [weak self] in self?.openMenu() }
+        pad.onHome = { [weak self] in self?.goHome() }
+        pad.onHomeHold = { [weak self] in self?.showQuick() }
         startGame()
         // a controller's Home / Guide button opens the same menu
         NotificationCenter.default.addObserver(forName: .GCControllerDidConnect, object: nil, queue: .main) { [weak self] _ in self?.hookController() }
@@ -88,8 +75,8 @@ final class PlayViewController: UIViewController {
         leave()
     }
     private var quick: QuickPanel?
-    @objc private func showQuick(_ g: UILongPressGestureRecognizer) {
-        guard g.state == .began, quick == nil, menu == nil, let h = host else { return }
+    private func showQuick() {
+        guard quick == nil, menu == nil, let h = host else { return }
         let items: [PlayMenuView.Item] = [
             PlayMenuView.Item(symbol: "speaker.wave.2.fill", title: { [weak self] in (self?.soundOn ?? true) ? "Sound: On" : "Sound: Off" }, action: { [weak self] in
                 guard let s = self else { return }; s.soundOn.toggle(); h.setMuted(!s.soundOn || s.fast) }),
@@ -235,106 +222,245 @@ final class PlayViewController: UIViewController {
         pad.frame = b
         pad.safe = sa
         pad.setNeedsLayout()
-        home.frame = CGRect(x: max(12, sa.left + 8), y: b.height - max(8, sa.bottom) - 52, width: 44, height: 44)
-        close.frame = CGRect(x: b.width - 44 - max(12, sa.right + 8), y: max(8, sa.top), width: 44, height: 44)
-        view.bringSubviewToFront(home)
-        view.bringSubviewToFront(close)
         if let m = menu { view.bringSubviewToFront(m) }
         if let q = quick { view.bringSubviewToFront(q) }
     }
 }
 
-/// the on-screen buttons: D-pad on the left, A/B/X/Y on the right, Select/Start in the middle, L/R above
+/// The on-screen controller, laid out as Android's: each console's own buttons (only the ones it really had), a D-pad or an analog stick
+/// on the left, the face buttons on the right as on the real pad, Select / Start above them, the shoulders in the corners, Home at the
+/// bottom left and the menu button at the bottom right. Everything is sized from one unit, so the buttons are true circles and the four
+/// face buttons make a true diamond.
 final class TouchPadView: UIView {
     var onChange: ((UInt32) -> Void)?
+    var onAnalog: (([Int16]) -> Void)?
+    var onMenu: (() -> Void)?
+    var onHome: (() -> Void)?
+    var onHomeHold: (() -> Void)?
     var safe: UIEdgeInsets = .zero
-    /// which buttons this console has
-    enum Layout { case two, twoShoulder, full }
-    var layout: Layout = .full { didSet { setNeedsLayout() } }
-    static func layout(for id: String) -> Layout {
-        switch id {
-        case "nes", "gb", "gbc", "atari2600", "atari7800", "lynx", "ngp", "wswan", "pce", "sms", "gg": return .two
-        case "gba": return .twoShoulder
-        default: return .full
-        }
-    }
-    private struct Key { let id: UInt32; let label: String; var rect: CGRect }
-    private var keys: [Key] = []
-    private var down: [ObjectIdentifier: UInt32] = [:]
-    private var held: UInt32 = 0
+
+    // RetroPad button numbers
+    private let bB = 0, bY = 1, bSel = 2, bSt = 3, bA = 8, bX = 9, bL = 10, bR = 11, bL2 = 12, bR2 = 13
+    private struct Btn { var label: String; var key: Int; var x: CGFloat = 0, y: CGFloat = 0, r: CGFloat = 0 }   // key: RetroPad id; -1 menu; -2...-5 N64 C up, down, left, right; -6 home
+    private var sys = ""
+    private var stick = false
+    private var face: [Btn] = [], shoulders: [Btn] = [], middle: [Btn] = [], cPad: [Btn] = []
+    private var menuBtn = Btn(label: "\u{2261}", key: -1), homeBtn = Btn(label: "", key: -6)
+    private var btns: [Btn] { face + shoulders + middle + cPad + [homeBtn, menuBtn] }
+    private var dx: CGFloat = 0, dy: CGFloat = 0, dr: CGFloat = 0
+    private var dirTouch: ObjectIdentifier?
+    private var dirX: CGFloat = 0, dirY: CGFloat = 0
+    private var owner: [ObjectIdentifier: Int] = [:]          // finger -> the button's key
+    private var homeTimer: Timer?, homeHeld = false, bothTimer: Timer?
+    private var homeScale: CGFloat = 1
 
     override init(frame: CGRect) { super.init(frame: frame); isMultipleTouchEnabled = true; backgroundColor = .clear }
     required init?(coder: NSCoder) { fatalError() }
 
+    func configure(for id: String) {
+        sys = id
+        stick = ["n64", "psp", "3ds"].contains(id)
+        switch id {
+        case "nes", "gb", "gbc", "gba", "lynx", "ngp", "wswan", "atari7800": face = [Btn(label: "A", key: bA), Btn(label: "B", key: bB)]
+        case "pce": face = [Btn(label: "I", key: bA), Btn(label: "II", key: bB)]
+        case "sms", "gg": face = [Btn(label: "2", key: bA), Btn(label: "1", key: bB)]
+        case "atari2600": face = [Btn(label: "FIRE", key: bB)]
+        case "genesis", "md", "segacd": face = [Btn(label: "C", key: bA), Btn(label: "B", key: bB), Btn(label: "A", key: bY)]
+        case "n64": face = [Btn(label: "A", key: bB), Btn(label: "B", key: bY)]
+        case "psx", "psp": face = [Btn(label: "\u{25CB}", key: bA), Btn(label: "\u{2715}", key: bB), Btn(label: "\u{25B3}", key: bX), Btn(label: "\u{25A1}", key: bY)]
+        case "arcade": face = [Btn(label: "1", key: bB), Btn(label: "2", key: bA), Btn(label: "3", key: bY), Btn(label: "4", key: bX)]
+        default: face = [Btn(label: "A", key: bA), Btn(label: "B", key: bB), Btn(label: "X", key: bX), Btn(label: "Y", key: bY)]
+        }
+        switch id {
+        case "snes", "gba", "ds": shoulders = [Btn(label: "L", key: bL), Btn(label: "R", key: bR)]
+        case "n64": shoulders = [Btn(label: "L", key: bL), Btn(label: "R", key: bR), Btn(label: "Z", key: bL2)]
+        case "psx": shoulders = [Btn(label: "L1", key: bL), Btn(label: "R1", key: bR), Btn(label: "L2", key: bL2), Btn(label: "R2", key: bR2)]
+        case "psp": shoulders = [Btn(label: "L", key: bL), Btn(label: "R", key: bR)]
+        case "3ds": shoulders = [Btn(label: "L", key: bL), Btn(label: "R", key: bR), Btn(label: "ZL", key: bL2), Btn(label: "ZR", key: bR2)]
+        default: shoulders = []
+        }
+        switch id {
+        case "atari2600": middle = [Btn(label: "SELECT", key: bSel), Btn(label: "RESET", key: bSt)]
+        case "sms": middle = [Btn(label: "PAUSE", key: bSt)]
+        case "gg", "ngp", "wswan", "n64", "genesis", "md", "segacd": middle = [Btn(label: "START", key: bSt)]
+        case "pce": middle = [Btn(label: "SELECT", key: bSel), Btn(label: "RUN", key: bSt)]
+        case "lynx": middle = [Btn(label: "OPT", key: bSel), Btn(label: "PAUSE", key: bSt)]
+        case "arcade": middle = [Btn(label: "COIN", key: bSel), Btn(label: "START", key: bSt)]
+        default: middle = [Btn(label: "SELECT", key: bSel), Btn(label: "START", key: bSt)]
+        }
+        cPad = id == "n64" ? [Btn(label: "C\u{25B2}", key: -2), Btn(label: "C\u{25BC}", key: -3), Btn(label: "C\u{25C0}", key: -4), Btn(label: "C\u{25B6}", key: -5)] : []
+        setNeedsLayout()
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
-        let w = bounds.width, h = bounds.height
-        let land = w > h
-        let s: CGFloat = (layout == .full ? 1 : 1.25) * (land ? min(h * 0.17, 64) : min(w * 0.17, 64))           // a button's size
-        let cx: CGFloat = land ? max(safe.left, 16) + s * 2.2 : w * 0.24
-        let cy: CGFloat = land ? h * 0.66 : h * 0.78
-        let ax: CGFloat = land ? w - max(safe.right, 16) - s * 2.2 : w * 0.76
-        let ay: CGFloat = cy
-        func r(_ x: CGFloat, _ y: CGFloat, _ k: CGFloat = 1) -> CGRect { CGRect(x: x - s * k / 2, y: y - s * k / 2, width: s * k, height: s * k) }
-        keys = [
-            Key(id: 4, label: "▲", rect: r(cx, cy - s * 1.05)), Key(id: 5, label: "▼", rect: r(cx, cy + s * 1.05)),
-            Key(id: 6, label: "◀", rect: r(cx - s * 1.05, cy)), Key(id: 7, label: "▶", rect: r(cx + s * 1.05, cy)),
-            Key(id: 8, label: "A", rect: r(ax + s * 0.7, ay - s * 0.35)), Key(id: 0, label: "B", rect: r(ax - s * 0.7, ay + s * 0.35)),
-            Key(id: 9, label: "X", rect: r(ax - s * 0.2, ay - s * 1.25)), Key(id: 1, label: "Y", rect: r(ax - s * 1.5, ay - s * 0.7)),
-            Key(id: 2, label: "Select", rect: CGRect(x: w / 2 - s * 1.5, y: h - max(safe.bottom, 12) - s * 0.9, width: s * 1.3, height: s * 0.6)),
-            Key(id: 3, label: "Start", rect: CGRect(x: w / 2 + s * 0.2, y: h - max(safe.bottom, 12) - s * 0.9, width: s * 1.3, height: s * 0.6)),
-            Key(id: 10, label: "L", rect: CGRect(x: max(safe.left, 16), y: land ? max(safe.top, 12) + 40 : h * 0.58, width: s * 1.5, height: s * 0.6)),
-            Key(id: 11, label: "R", rect: CGRect(x: w - max(safe.right, 16) - s * 1.5, y: land ? max(safe.top, 12) + 40 : h * 0.58, width: s * 1.5, height: s * 0.6)),
-        ]
-        if layout != .full {          // two buttons: B on the left, A on the right and a little higher, as on the real pads
-            keys = keys.filter { [4, 5, 6, 7, 8, 0, 2, 3].contains($0.id) || (layout == .twoShoulder && [10, 11].contains($0.id)) }
-            for i in keys.indices {
-                if keys[i].id == 8 { keys[i].rect = r(ax + s * 0.75, ay - s * 0.25, 1.15) }
-                if keys[i].id == 0 { keys[i].rect = r(ax - s * 0.45, ay + s * 0.35, 1.15) }
-            }
+        // (the sides keep clear of the camera cut-out and the rounded corners)
+        let ox = max(safe.left, 0), w = bounds.width - ox - max(safe.right, 0), h = bounds.height
+        guard w > 0, h > 0 else { return }
+        let u = min(w / 190, h / 100)
+        dr = 17 * u; dx = ox + 24 * u + dr * 0.4; dy = h - 26 * u - dr * 0.3
+        let fx = ox + w - 30 * u, fy = h - 30 * u, d = 13 * u, fr = 8.5 * u
+        switch true {
+        case face.count == 1: face[0].x = fx; face[0].y = fy; face[0].r = fr * 1.25
+        case sys == "n64":
+            face[0].x = fx - d * 0.2; face[0].y = fy + d * 0.55; face[0].r = fr * 1.1          // big A, B up and to its left
+            face[1].x = fx - d * 1.6; face[1].y = fy - d * 0.25; face[1].r = fr
+        case face.count == 2 && ["nes", "sms", "pce", "atari7800", "wswan"].contains(sys):          // side by side, level
+            face[0].x = fx + d * 0.75; face[0].y = fy; face[0].r = fr
+            face[1].x = fx - d * 1.15; face[1].y = fy; face[1].r = fr
+        case face.count == 2:          // on a slant: B low-left, A high-right
+            face[0].x = fx + d * 0.6; face[0].y = fy - d * 0.5; face[0].r = fr
+            face[1].x = fx - d * 1.0; face[1].y = fy + d * 0.4; face[1].r = fr
+        case face.count == 3:          // Genesis: A B C in a row, rising a little to C
+            for i in 0..<3 { face[i].x = fx + d * 0.9 - CGFloat(i) * d * 1.45; face[i].y = fy - d * 0.3 + CGFloat(i) * d * 0.3; face[i].r = fr * 0.92 }
+        default:          // the diamond: right, bottom, top, left, all the same distance from the middle
+            face[0].x = fx + d; face[0].y = fy; face[0].r = fr
+            face[1].x = fx; face[1].y = fy + d; face[1].r = fr
+            face[2].x = fx; face[2].y = fy - d; face[2].r = fr
+            face[3].x = fx - d; face[3].y = fy; face[3].r = fr
         }
+        for i in shoulders.indices {
+            let k = shoulders[i].key
+            if k == bL { shoulders[i].x = ox + 16 * u; shoulders[i].y = 26 * u; shoulders[i].r = 8 * u }
+            if k == bR { shoulders[i].x = ox + w - 16 * u; shoulders[i].y = 26 * u; shoulders[i].r = 8 * u }
+            if k == bL2 { shoulders[i].x = ox + 16 * u; shoulders[i].y = 44 * u; shoulders[i].r = 7 * u }
+            if k == bR2 { shoulders[i].x = ox + w - 16 * u; shoulders[i].y = 44 * u; shoulders[i].r = 7 * u }
+        }
+        let sy = dy - dr - 11 * u          // Select above the D-pad, Start above the face buttons
+        if sys == "n64" { for i in middle.indices { middle[i].x = ox + w / 2 - 9 * u; middle[i].y = h - 8 * u; middle[i].r = 6 * u } }
+        else if middle.count == 1 { middle[0].x = fx - d * 0.2; middle[0].y = sy; middle[0].r = 6 * u }
+        else if middle.count == 2 { middle[0].x = dx; middle[0].y = sy; middle[0].r = 6 * u; middle[1].x = fx - d * 0.2; middle[1].y = sy; middle[1].r = 6 * u }
+        if cPad.count == 4 {
+            let cx = fx - d * 0.9, cy = fy - d * 2.6, cd = 7.5 * u, cr = 4.6 * u
+            cPad[0].x = cx; cPad[0].y = cy - cd; cPad[0].r = cr
+            cPad[1].x = cx; cPad[1].y = cy + cd; cPad[1].r = cr
+            cPad[2].x = cx - cd; cPad[2].y = cy; cPad[2].r = cr
+            cPad[3].x = cx + cd; cPad[3].y = cy; cPad[3].r = cr
+        }
+        // Home bottom left, the menu bottom right (the same distance from their corners)
+        let s0 = h / 352; let ps = (w / s0 < 440) ? w / 440 : s0
+        homeScale = ps
+        homeBtn.x = ox + 34 * ps; homeBtn.y = h - 30 * ps; homeBtn.r = 17 * ps
+        menuBtn.x = ox + w - 34 * ps; menuBtn.y = h - 30 * ps; menuBtn.r = 17 * ps
         setNeedsDisplay()
     }
 
+    private let up = UIColor(white: 70 / 255, alpha: 0.55), down = UIColor(white: 150 / 255, alpha: 0.70)
+    private let ink = UIColor(white: 1, alpha: 0.95)
+
     override func draw(_ rect: CGRect) {
         guard let c = UIGraphicsGetCurrentContext() else { return }
-        for k in keys {
-            let on = held & (1 << k.id) != 0
-            c.setFillColor(UIColor(white: 1, alpha: on ? 0.38 : 0.16).cgColor)
-            let path = UIBezierPath(roundedRect: k.rect, cornerRadius: min(k.rect.width, k.rect.height) / 2)
-            c.addPath(path.cgPath); c.fillPath()
-            let a: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 14, weight: .medium), .foregroundColor: UIColor(white: 1, alpha: 0.85)]
-            let sz = (k.label as NSString).size(withAttributes: a)
-            (k.label as NSString).draw(at: CGPoint(x: k.rect.midX - sz.width / 2, y: k.rect.midY - sz.height / 2), withAttributes: a)
+        let heldKeys = Set(owner.values)
+        if stick {
+            UIColor(white: 70 / 255, alpha: 0.45).setFill(); UIBezierPath(ovalIn: CGRect(x: dx - dr, y: dy - dr, width: 2 * dr, height: 2 * dr)).fill()
+            let kr = dr * 0.42, kx = dx + dirX * dr, ky = dy + dirY * dr
+            UIColor(white: 150 / 255, alpha: 0.65).setFill(); UIBezierPath(ovalIn: CGRect(x: kx - kr, y: ky - kr, width: 2 * kr, height: 2 * kr)).fill()
+        } else { drawDpad(c) }
+        for b in btns {
+            (heldKeys.contains(b.key) ? down : up).setFill()
+            UIBezierPath(ovalIn: CGRect(x: b.x - b.r, y: b.y - b.r, width: 2 * b.r, height: 2 * b.r)).fill()
+            if b.key == -6 { drawHome(c, b); continue }
+            let size = b.r * (b.label.count > 2 ? 0.5 : 0.85)
+            let a: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: size, weight: .medium), .foregroundColor: ink]
+            let sz = (b.label as NSString).size(withAttributes: a)
+            (b.label as NSString).draw(at: CGPoint(x: b.x - sz.width / 2, y: b.y - sz.height / 2), withAttributes: a)
+        }
+    }
+    /// a plus-shaped D-pad (arms a third as wide as long); a pressed arm lights up
+    private func drawDpad(_ c: CGContext) {
+        let r = dr * 0.9, t = r * 0.32, rr = r * 0.12
+        let cross = UIBezierPath(roundedRect: CGRect(x: dx - t, y: dy - r, width: 2 * t, height: 2 * r), cornerRadius: rr)
+        cross.append(UIBezierPath(roundedRect: CGRect(x: dx - r, y: dy - t, width: 2 * r, height: 2 * t), cornerRadius: rr))
+        up.setFill(); cross.fill()
+        c.saveGState(); cross.addClip()
+        down.setFill()
+        if dirY < -0.4 { UIRectFill(CGRect(x: dx - t, y: dy - r - rr, width: 2 * t, height: r + rr)) }
+        if dirY > 0.4 { UIRectFill(CGRect(x: dx - t, y: dy, width: 2 * t, height: r + rr)) }
+        if dirX < -0.4 { UIRectFill(CGRect(x: dx - r - rr, y: dy - t, width: r + rr, height: 2 * t)) }
+        if dirX > 0.4 { UIRectFill(CGRect(x: dx, y: dy - t, width: r + rr, height: 2 * t)) }
+        c.restoreGState()
+    }
+    /// Home: a hollow house
+    private func drawHome(_ c: CGContext, _ b: Btn) {
+        let s = homeScale, x = b.x, y = b.y
+        let p = UIBezierPath()
+        p.move(to: CGPoint(x: x, y: y - 6.75 * s)); p.addLine(to: CGPoint(x: x + 7.5 * s, y: y - 0.75 * s)); p.addLine(to: CGPoint(x: x + 6 * s, y: y - 0.75 * s))
+        p.addLine(to: CGPoint(x: x + 6 * s, y: y + 6.75 * s)); p.addLine(to: CGPoint(x: x - 6 * s, y: y + 6.75 * s)); p.addLine(to: CGPoint(x: x - 6 * s, y: y - 0.75 * s))
+        p.addLine(to: CGPoint(x: x - 7.5 * s, y: y - 0.75 * s)); p.close()
+        p.lineWidth = 1.7 * s; p.lineJoinStyle = .round
+        ink.setStroke(); p.stroke()
+    }
+
+    // MARK: touch
+    private func button(at p: CGPoint) -> Btn? { btns.first { hypot(p.x - $0.x, p.y - $0.y) < $0.r * 1.35 } }
+
+    private func output() {
+        var m: UInt32 = 0
+        for k in owner.values where k >= 0 { m |= 1 << UInt32(k) }
+        var a: [Int16] = [0, 0, 0, 0]
+        if stick { a[0] = Int16(max(-1, min(1, dirX)) * 32767); a[1] = Int16(max(-1, min(1, dirY)) * 32767) }
+        else {
+            if dirY < -0.4 { m |= 1 << 4 }; if dirY > 0.4 { m |= 1 << 5 }          // up, down
+            if dirX < -0.4 { m |= 1 << 6 }; if dirX > 0.4 { m |= 1 << 7 }          // left, right
+        }
+        for k in owner.values {          // the N64's C buttons: the right stick pushed that way
+            if k == -2 { a[3] = -32767 }; if k == -3 { a[3] = 32767 }; if k == -4 { a[2] = -32767 }; if k == -5 { a[2] = 32767 }
+        }
+        onChange?(m); onAnalog?(a)
+        setNeedsDisplay()
+    }
+    private func setDir(_ p: CGPoint) {
+        var nx = (p.x - dx) / dr, ny = (p.y - dy) / dr
+        let m = hypot(nx, ny); if m > 1 { nx /= m; ny /= m }
+        dirX = nx; dirY = ny
+    }
+    private func checkBoth() {
+        bothTimer?.invalidate(); bothTimer = nil
+        let v = Set(owner.values)
+        guard v.contains(bSel), v.contains(bSt) else { return }
+        bothTimer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: false) { [weak self] _ in
+            guard let s = self else { return }
+            let v = Set(s.owner.values)
+            if v.contains(s.bSel) && v.contains(s.bSt) { s.owner.removeAll(); s.output(); s.onMenu?() }          // Start and Select together: the menu
         }
     }
 
-    private func key(at p: CGPoint) -> UInt32? {
-        var best: (UInt32, CGFloat)? = nil
-        for k in keys {
-            let big = k.rect.insetBy(dx: -10, dy: -10)
-            if big.contains(p) {
-                let d = hypot(p.x - k.rect.midX, p.y - k.rect.midY)
-                if best == nil || d < best!.1 { best = (k.id, d) }
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for t in touches {
+            let id = ObjectIdentifier(t), p = t.location(in: self)
+            if dirTouch == nil, hypot(p.x - dx, p.y - dy) < dr * 1.5 { dirTouch = id; setDir(p) }
+            else if let b = button(at: p) {
+                if b.key == -1 { onMenu?() }
+                else if b.key == -6 {
+                    owner[id] = b.key; homeHeld = false
+                    homeTimer?.invalidate()
+                    homeTimer = Timer.scheduledTimer(withTimeInterval: 0.55, repeats: false) { [weak self] _ in
+                        guard let s = self else { return }
+                        s.homeHeld = true; s.owner = s.owner.filter { $0.value != -6 }; s.output(); s.onHomeHold?()
+                    }
+                } else { owner[id] = b.key }
             }
         }
-        return best?.0
+        checkBoth(); output()
     }
-
-    private func refresh(_ touches: Set<UITouch>, ended: Bool) {
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for t in touches where ObjectIdentifier(t) == dirTouch { setDir(t.location(in: self)) }
+        output()
+    }
+    private func end(_ touches: Set<UITouch>) {
         for t in touches {
             let id = ObjectIdentifier(t)
-            if ended || t.phase == .ended || t.phase == .cancelled { down[id] = nil }
-            else if let k = key(at: t.location(in: self)) { down[id] = k } else { down[id] = nil }
+            if id == dirTouch { dirTouch = nil; dirX = 0; dirY = 0 }
+            if let k = owner.removeValue(forKey: id), k == -6 {
+                homeTimer?.invalidate(); homeTimer = nil
+                if !homeHeld { onHome?() }
+                homeHeld = false
+            }
         }
-        var m: UInt32 = 0
-        for v in down.values { m |= 1 << v }
-        if m != held { held = m; onChange?(m); setNeedsDisplay() }
+        checkBoth(); output()
     }
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { refresh(touches, ended: false) }
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { refresh(touches, ended: false) }
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { refresh(touches, ended: true) }
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { refresh(touches, ended: true) }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { end(touches) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { end(touches) }
 }
 
 struct PlayRepresentable: UIViewControllerRepresentable {
