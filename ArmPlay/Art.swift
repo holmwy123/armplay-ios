@@ -12,7 +12,7 @@ final class Art {
     private var none = Set<String>()          // games known to have no picture yet (so drawing doesn't look at the disk every frame)
     private let q = DispatchQueue(label: "armplay.art", qos: .utility, attributes: .concurrent)
     private let gate = DispatchSemaphore(value: 3)
-    private let missKey = "artMiss2"
+    private let missKey = "artMiss3"          // (3: earlier builds also marked games as "no picture" when the cover list itself hadn't loaded)
 
     private static var dir: URL {
         let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("art", isDirectory: true)
@@ -40,15 +40,17 @@ final class Art {
         let misses = UserDefaults.standard.dictionary(forKey: missKey) as? [String: Double] ?? [:]
         let now = Date().timeIntervalSince1970
         var bySystem: [String: [Game]] = [:]
+        var have = 0, working = 0, waiting = 0, noSet = 0
         for g in games {
-            if image(g) != nil || busy.contains(g.id) { continue }
-            if let t = misses[g.id], now - t < 6 * 3600 { continue }
-            guard let lr = Systems.byId(g.systemId)?.libretro else { continue }
+            if image(g) != nil { have += 1; continue }
+            if busy.contains(g.id) { working += 1; continue }
+            if let t = misses[g.id], now - t < 6 * 3600 { waiting += 1; continue }
+            guard let lr = Systems.byId(g.systemId)?.libretro else { noSet += 1; continue }
             busy.insert(g.id)
             bySystem[lr, default: []].append(g)
         }
         let need = bySystem.values.reduce(0) { $0 + $1.count }
-        Log.note("Art: \(games.count) games, \(need) need a cover" + (bySystem.isEmpty ? "" : " (" + bySystem.keys.sorted().joined(separator: ", ") + ")"))
+        Log.note("Art: \(games.count) games: \(have) have a cover, \(working) being looked up, \(waiting) tried lately without a match, \(noSet) on consoles with no cover set, \(need) to look up now" + (bySystem.isEmpty ? "" : " (" + bySystem.keys.sorted().joined(separator: ", ") + ")"))
         for (lr, list) in bySystem {
             q.async { [weak self] in
                 guard let self = self else { return }
@@ -62,7 +64,7 @@ final class Art {
                     DispatchQueue.main.async {
                         self.busy.remove(g.id)
                         if ok { self.mem[g.id] = nil; self.none.remove(g.id); self.onNew?() }
-                        else { var m = UserDefaults.standard.dictionary(forKey: self.missKey) as? [String: Double] ?? [:]; m[g.id] = Date().timeIntervalSince1970; UserDefaults.standard.set(m, forKey: self.missKey) }
+                        else if !idx.isEmpty { var m = UserDefaults.standard.dictionary(forKey: self.missKey) as? [String: Double] ?? [:]; m[g.id] = Date().timeIntervalSince1970; UserDefaults.standard.set(m, forKey: self.missKey) }
                     }
                 }
                 Log.note("Art: \(lr): \(idx.count) covers listed, \(found) of \(list.count) games matched" + (lost.isEmpty ? "" : "; no match for: " + lost.joined(separator: ", ")))
