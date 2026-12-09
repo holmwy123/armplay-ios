@@ -131,6 +131,7 @@ final class LibretroHost {
         onAspect?(CGFloat(aspect))
         audio = AudioOut(sampleRate: sampleRate)
         loadSaveRam()
+        Rumble.shared.prepare()
         started = true
         running = true
         let t = Thread { [weak self] in self?.loop() }
@@ -146,6 +147,7 @@ final class LibretroHost {
         writeSaveRam(force: true)
         fnUnload?(); fnDeinit?()
         audio?.stop(); audio = nil
+        Rumble.shared.stop()
         if LibretroHost.current === self { LibretroHost.current = nil }
         if let h = handle { dlclose(h) }
         handle = nil; started = false
@@ -232,6 +234,11 @@ final class LibretroHost {
             return true
         case 9:                                         // system directory
             data?.assumingMemoryBound(to: UnsafePointer<CChar>?.self).pointee = UnsafePointer(sysDirC); return true
+        case 23:                                        // rumble interface: one function the core calls to buzz
+            guard let d = data else { return false }
+            let cb: @convention(c) (UInt32, UInt32, UInt16) -> Bool = { _, effect, strength in Rumble.shared.set(effect: effect, strength: strength); return true }
+            d.assumingMemoryBound(to: UnsafeRawPointer?.self).pointee = unsafeBitCast(cb, to: UnsafeRawPointer.self)
+            return true
         case 31:                                        // save directory
             data?.assumingMemoryBound(to: UnsafePointer<CChar>?.self).pointee = UnsafePointer(saveDirC); return true
         case 10:                                        // pixel format

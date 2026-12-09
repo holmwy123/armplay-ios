@@ -178,6 +178,7 @@ final class LauncherView: UIView {
     }
 
     // MARK: sizes
+    override func safeAreaInsetsDidChange() { super.safeAreaInsetsDidChange(); setNeedsLayout() }
     override func layoutSubviews() {
         super.layoutSubviews()
         W = bounds.width; H = bounds.height
@@ -202,7 +203,7 @@ final class LauncherView: UIView {
     private var cardW: CGFloat { cardH }
     private let libCols = 5
     private var libGap: CGFloat { 22 * u }
-    private var libSide: CGFloat { max(edge, 26 * u) }
+    private var libSide: CGFloat { max(edge, 26 * u, safeAreaInsets.left + 12 * u) }
     private var libCardW: CGFloat { (W - 2 * libSide - CGFloat(libCols - 1) * libGap) / CGFloat(libCols) }
     private var libCardH: CGFloat { libCardW }
     private var libX0: CGFloat { (W - (CGFloat(libCols) * libCardW + CGFloat(libCols - 1) * libGap)) / 2 }
@@ -597,7 +598,7 @@ final class LauncherView: UIView {
     private func ringImage(_ w: CGFloat, _ h: CGFloat) -> UIImage {
         let key = "ring|\(Int(w))|\(Int(h))"
         if let i = cardCache[key] { return i }
-        let m = 6 * u
+        let m = 10 * u
         let fmt = UIGraphicsImageRendererFormat(); fmt.opaque = false; fmt.scale = nativeScale
         let img = UIGraphicsImageRenderer(size: CGSize(width: w + 2 * m, height: h + 2 * m), format: fmt).image { _ in
             accentRing(CGRect(x: m - 2.6 * u, y: m - 2.6 * u, width: w + 5.2 * u, height: h + 5.2 * u), 10.6 * u, 3.2 * u)
@@ -608,12 +609,12 @@ final class LauncherView: UIView {
     private func setRing(_ t: Tile, show: Bool, _ w: CGFloat, _ h: CGFloat) {
         guard let r = t.ring else { return }
         r.isHidden = !show
-        if show { let m = 6 * u; r.frame = CGRect(x: -m, y: -m, width: w + 2 * m, height: h + 2 * m); r.contents = ringImage(w, h).cgImage }
+        if show { let m = 10 * u; r.frame = CGRect(x: -m, y: -m, width: w + 2 * m, height: h + 2 * m); r.contents = ringImage(w, h).cgImage }
     }
 
     // MARK: Home (the row: the selected game at the left, the rest following)
     private var homeCount: Int { home.count + 1 }            // the games + "All Games"
-    private func rowLeft(_ base: CGFloat) -> CGFloat { edge + base * 0.16 }          // only a sliver of the game before shows; never under the camera
+    private func rowLeft(_ base: CGFloat) -> CGFloat { max(edge + base * 0.16, max(safeAreaInsets.left, safeAreaInsets.top) + 14 * u) }          // only a sliver of the game before shows; never under the camera
     private func detail(_ g: Game) -> String {
         var parts = [sysName(g)]
         let m = GameStats.shared.minutes(g.id)
@@ -627,7 +628,7 @@ final class LauncherView: UIView {
         homeCardRects.removeAll()
         if games.isEmpty { homeTiles.values.forEach { $0.removeFromSuperlayer() }; homeTiles.removeAll(); return }
         let cw = cardW, ch = cardH, n = homeCount
-        let cy = (H - barH - 8 * u) - ch / 2
+        let cy = (H - barH - 14 * u) - ch / 2
         let sp = cw * 0.92, left = rowLeft(cw)
         var seen = Set<Int>()
         for i in 0..<n {
@@ -657,7 +658,7 @@ final class LauncherView: UIView {
         c.saveGState(); c.setAlpha(alpha)
         if games.isEmpty { drawEmpty(); c.restoreGState(); return }
         let cw = cardW, ch = cardH, top = topH
-        let cy = (H - barH - 8 * u) - ch / 2
+        let cy = (H - barH - 14 * u) - ch / 2
         let g = home.indices.contains(homeSel) ? home[homeSel] : nil
         let nm = g.map { name($0) } ?? "All Games"
         let sub = g.map { detail($0) } ?? "\(lib.count) games in your library"
@@ -779,6 +780,14 @@ final class LauncherView: UIView {
     private struct SetItem { var label: String; var value: String? = nil; var sub: String? = nil; var head = false; var action: (() -> Void)? = nil }
     private func hd(_ t: String) -> SetItem { SetItem(label: t, head: true) }
     private func soon(_ names: [String]) -> [SetItem] { names.map { SetItem(label: $0, sub: "Not on iPhone yet") } }
+    /// a setting that flips On / Off when tapped (kept in UserDefaults)
+    private func toggle(_ label: String, _ key: String, _ def: Bool = true, sub: String? = nil, then: (() -> Void)? = nil) -> SetItem {
+        let on = UserDefaults.standard.object(forKey: key) as? Bool ?? def
+        return SetItem(label: label, value: on ? "On" : "Off", sub: sub, action: { [weak self] in
+            UserDefaults.standard.set(!on, forKey: key); then?()
+            self?.setPageImg = nil; self?.needsHud = true; self?.kick()
+        })
+    }
     private func ver() -> String { (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "" }
     private var setCats: [(String, [SetItem])] {
         let sortNames: [String] = ["A\u{2013}Z", "Console", "Recent"]
@@ -816,7 +825,8 @@ final class LauncherView: UIView {
         gamesPage += soon(["Save game records", "Clear game records"])
 
         var play: [SetItem] = [hd("Controller")]
-        play += soon(["Rumble", "Controller shortcuts", "Screenshot"])
+        play.append(toggle("Rumble", "rumble", true, sub: "Buzz the controller (or the phone) when a game rumbles", then: { Rumble.shared.stop() }))
+        play += soon(["Controller shortcuts", "Screenshot"])
         play.append(hd("Over your games"))
         play += soon(["Quick menu", "Performance display", "Volume"])
 
