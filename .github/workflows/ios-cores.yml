@@ -7,19 +7,31 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        core: [quicknes, mgba]
+        core: [quicknes, mgba, snes9x, genesis, pcefast, stella, handy, ngp, wswan, prosystem, pcsx]
     steps:
       - uses: actions/checkout@v4
       - name: Build ${{ matrix.core }}
         run: |
           brew list cmake >/dev/null 2>&1 || brew install cmake
-          bash cores/scripts/build-${{ matrix.core }}.sh "$PWD/out"
+          case "${{ matrix.core }}" in
+            quicknes|mgba) bash cores/scripts/build-${{ matrix.core }}.sh "$PWD/out" ;;
+            snes9x)    bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/snes9x libretro Makefile Snes9x ;;
+            genesis)   bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/Genesis-Plus-GX . Makefile.libretro GenesisPlusGX ;;
+            pcefast)   bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/beetle-pce-fast-libretro . Makefile PCEFast ;;
+            stella)    bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/stella2014-libretro . Makefile Stella ;;
+            handy)     bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/libretro-handy . Makefile Handy ;;
+            ngp)       bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/beetle-ngp-libretro . Makefile NeoGeoPocket ;;
+            wswan)     bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/beetle-cygne-libretro . Makefile WonderSwan ;;
+            prosystem) bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/prosystem-libretro . Makefile ProSystem ;;
+            pcsx)      bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/pcsx_rearmed . Makefile.libretro PCSX DYNAREC=0 ;;
+          esac
       - uses: actions/upload-artifact@v4
         with:
           name: core-${{ matrix.core }}
           path: out
   release:
     needs: build
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
