@@ -27,7 +27,7 @@ jobs:
             picodrive) RECURSE=1 bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/picodrive . Makefile.libretro PicoDrive ;;
             bsnes)     bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/bsnes-mercury . Makefile Bsnes profile=balanced ;;
             melonds)   bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/melonDS . Makefile MelonDS HAVE_JIT=0 ;;
-            mupen)     RECURSE=1 PRE="sed -i '' 's/#      include <fp.h>/#      include <math.h>/' custom/dependencies/libpng/pngpriv.h" bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/mupen64plus-libretro-nx . Makefile Mupen64Plus WITH_DYNAREC= ;;
+            mupen)     RECURSE=1 PRE="sed -i '' 's/#      include <fp.h>/#      include <math.h>/' custom/dependencies/libpng/pngpriv.h; sed -i '' '/define fdopen/d' custom/dependencies/libzlib/zutil.h" bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/mupen64plus-libretro-nx . Makefile Mupen64Plus WITH_DYNAREC= ;;
           esac
       - uses: actions/upload-artifact@v4
         with:
