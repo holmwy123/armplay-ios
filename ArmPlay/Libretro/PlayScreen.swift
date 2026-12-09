@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import GameController
 
 /// A game, full screen: the picture, the touch pad, and a Close button. Controllers work too.
 final class PlayViewController: UIViewController {
@@ -35,6 +36,17 @@ final class PlayViewController: UIViewController {
         view.addSubview(close)
         pad.onChange = { [weak self] held in self?.host?.touchMask = held }
         startGame()
+        // a controller's Home / Guide button opens the same menu
+        NotificationCenter.default.addObserver(forName: .GCControllerDidConnect, object: nil, queue: .main) { [weak self] _ in self?.hookController() }
+        hookController()
+    }
+    private func hookController() {
+        for c in GCController.controllers() {
+            c.extendedGamepad?.buttonHome?.pressedChangedHandler = { [weak self] _, _, pressed in
+                if pressed { DispatchQueue.main.async { if self?.presentedViewController == nil { self?.openMenu() } } }
+            }
+        }
+        Rumble.shared.prepare()
     }
 
     private func startGame() {

@@ -38,6 +38,9 @@ targets:
       - framework: Frameworks/PCSX.framework
         embed: true
         codeSign: true
+      - framework: Frameworks/WonderSwan.framework
+        embed: true
+        codeSign: true
       - framework: Frameworks/ProSystem.framework
         embed: true
         codeSign: true

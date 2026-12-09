@@ -60,7 +60,7 @@ enum Systems {
         SystemInfo(id: "atari7800", title: "Atari 7800", extensions: ["a78", "bin", "zip", "7z"], plan: "later", core: "ProSystem", libretro: "Atari - 7800", folders: ["atari 7800", "atari7800", "7800"]),
         SystemInfo(id: "lynx", title: "Atari Lynx", extensions: ["lnx", "zip", "7z"], plan: "later", core: "Handy", libretro: "Atari - Lynx", folders: ["atari lynx", "lynx"]),
         SystemInfo(id: "ngp", title: "Neo Geo Pocket", extensions: ["ngp", "ngc", "zip", "7z"], plan: "later", core: "NeoGeoPocket", libretro: "SNK - Neo Geo Pocket Color", folders: ["neo geo pocket", "neogeo pocket", "ngp", "ngpc"]),
-        SystemInfo(id: "wswan", title: "WonderSwan", extensions: ["ws", "wsc", "zip", "7z"], plan: "later", core: nil, libretro: "Bandai - WonderSwan Color", folders: ["wonderswan", "wswan", "wsc"]),
+        SystemInfo(id: "wswan", title: "WonderSwan", extensions: ["ws", "wsc", "zip", "7z"], plan: "later", core: "WonderSwan", libretro: "Bandai - WonderSwan Color", folders: ["wonderswan", "wswan", "wsc"]),
         SystemInfo(id: "arcade", title: "Arcade", extensions: ["zip", "7z"], plan: "later", core: nil, libretro: "FBNeo - Arcade Games", folders: ["arcade", "fbneo", "neogeo", "neo geo", "cps1", "cps2", "cps3"]),
     ]
 }

@@ -21,7 +21,7 @@ jobs:
             stella)    bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/stella2014-libretro . Makefile Stella ;;
             handy)     bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/libretro-handy . Makefile Handy ;;
             ngp)       bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/beetle-ngp-libretro . Makefile NeoGeoPocket ;;
-            wswan)     bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/beetle-cygne-libretro . Makefile WonderSwan ;;
+            wswan)     bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/beetle-wswan-libretro . Makefile WonderSwan ;;
             prosystem) bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/prosystem-libretro . Makefile ProSystem ;;
             pcsx)      bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/pcsx_rearmed . Makefile.libretro PCSX DYNAREC=0 ;;
           esac
