@@ -926,8 +926,8 @@ final class LauncherView: UIView {
     private static let ciCtx = CIContext()
     private var setBg: UIImage?
 
-    /// a glide still going when something opens over the row ends at the game it was heading to, so the row is already there when it comes back
-    private func finishGlide() { if gliding { scroll = CGFloat(glideTarget); gliding = false }; homeVel = 0; homeGoal = nil; scroll = scroll.rounded(); syncSel() }
+    /// a glide still going when something opens over the row stops on the game it is passing at that moment (not the one it was heading for), as on Android
+    private func finishGlide() { gliding = false; homeVel = 0; homeGoal = nil; scroll = max(0, min(CGFloat(homeCount - 1), scroll.rounded())); syncSel() }
     private func openSettings() { finishGlide(); snapBehind(); setPageImg = nil; settingsOpen = true; setY = 0; setVel = 0; needsHud = true; kick() }
     private func closeSettings() { settingsOpen = false; needsHud = true; kick() }
 
