@@ -12,7 +12,7 @@ final class Art {
     private var none = Set<String>()          // games known to have no picture yet (so drawing doesn't look at the disk every frame)
     private let q = DispatchQueue(label: "armplay.art", qos: .utility, attributes: .concurrent)
     private let gate = DispatchSemaphore(value: 3)
-    private let missKey = "artMiss3"          // (3: earlier builds also marked games as "no picture" when the cover list itself hadn't loaded)
+    private let missKey = "artMiss4"          // (4: the marks from build 34 also covered pictures that failed to download; 3: earlier builds also marked games as "no picture" when the cover list itself hadn't loaded)
 
     private static var dir: URL {
         let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("art", isDirectory: true)
@@ -60,14 +60,14 @@ final class Art {
                     self.gate.wait()
                     let ok = idx.isEmpty ? false : self.grab(g, lr, idx)
                     self.gate.signal()
-                    if ok { found += 1 } else if lost.count < 6 { lost.append(g.title) }
+                    if ok { found += 1 } else if lost.count < 6 { lost.append(g.title + ": " + (self.why[g.id] ?? "?")) }
                     DispatchQueue.main.async {
                         self.busy.remove(g.id)
                         if ok { self.mem[g.id] = nil; self.none.remove(g.id); self.onNew?() }
-                        else if !idx.isEmpty { var m = UserDefaults.standard.dictionary(forKey: self.missKey) as? [String: Double] ?? [:]; m[g.id] = Date().timeIntervalSince1970; UserDefaults.standard.set(m, forKey: self.missKey) }
+                        else if !idx.isEmpty, (self.why[g.id] ?? "").hasPrefix("no title match") { var m = UserDefaults.standard.dictionary(forKey: self.missKey) as? [String: Double] ?? [:]; m[g.id] = Date().timeIntervalSince1970; UserDefaults.standard.set(m, forKey: self.missKey) }
                     }
                 }
-                Log.note("Art: \(lr): \(idx.count) covers listed, \(found) of \(list.count) games matched" + (lost.isEmpty ? "" : "; no match for: " + lost.joined(separator: ", ")))
+                Log.note("Art: \(lr): \(idx.count) covers listed, \(found) of \(list.count) games matched" + (lost.isEmpty ? "" : "; not found: " + lost.joined(separator: " | ")))
             }
         }
     }
@@ -138,21 +138,25 @@ final class Art {
         return out
     }
 
+    private var why: [String: String] = [:]          // a game id -> why it wasn't found (for the log)
+    private let whyLock = NSLock()
     private func grab(_ g: Game, _ lr: String, _ idx: [String: [String]]) -> Bool {
-        guard let name = pick(g, idx) else { return false }
+        func fail(_ r: String) -> Bool { whyLock.lock(); why[g.id] = r; whyLock.unlock(); return false }
+        guard let name = pick(g, idx) else { return fail("no title match for \"\(titleOf(g))\" (key \(Art.key(titleOf(g))))") }
         var enc = CharacterSet.urlPathAllowed; enc.remove(charactersIn: "&+?#")
         guard let n = name.addingPercentEncoding(withAllowedCharacters: enc), let l = lr.addingPercentEncoding(withAllowedCharacters: enc),
-              let url = URL(string: "https://thumbnails.libretro.com/\(l)/Named_Boxarts/\(n).png") else { return false }
+              let url = URL(string: "https://thumbnails.libretro.com/\(l)/Named_Boxarts/\(n).png") else { return fail("bad address for \(name)") }
         _ = clean
         var req = URLRequest(url: url); req.timeoutInterval = 20
         let sem = DispatchSemaphore(value: 0)
-        var got: Data?
-        URLSession.shared.dataTask(with: req) { d, r, _ in
-            if let h = r as? HTTPURLResponse, h.statusCode == 200, let d = d, d.count > 500, UIImage(data: d) != nil { got = d }
+        var got: Data?; var status = 0; var err = ""
+        URLSession.shared.dataTask(with: req) { d, r, e in
+            status = (r as? HTTPURLResponse)?.statusCode ?? 0; err = e?.localizedDescription ?? ""
+            if status == 200, let d = d, d.count > 500, UIImage(data: d) != nil { got = d }
             sem.signal()
         }.resume()
         sem.wait()
         if let d = got { try? d.write(to: file(g)); return true }
-        return false
+        return fail("download of \(name) failed (status \(status)\(err.isEmpty ? "" : ", " + err))")
     }
 }
