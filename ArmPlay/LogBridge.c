@@ -20,7 +20,6 @@ void *armplay_log_fn(void) { return (void *)armplay_log_cb; }
 #include <unistd.h>
 #include <stdio.h>
 #include <string.h>
-#include <ucontext.h>
 #include <sys/ucontext.h>
 #include <mach/mach.h>
 static int armplay_crash_fd = -1;
