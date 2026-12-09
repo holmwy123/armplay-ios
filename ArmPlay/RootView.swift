@@ -10,13 +10,17 @@ struct RootView: View {
 
 struct LogView: View {
     @ObservedObject private var log = Log.shared
+    @Environment(\.dismiss) private var dismiss
     var body: some View {
         NavigationStack {
             ScrollView { Text(log.text).font(.system(.caption, design: .monospaced)).frame(maxWidth: .infinity, alignment: .leading).padding() }
                 .navigationTitle("Log")
                 .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) { ShareLink(item: log.text) }
-                    ToolbarItem(placement: .topBarLeading) { Button("Clear") { log.clear() } }
+                    ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } }
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        Button("Clear") { log.clear() }
+                        ShareLink(item: log.text)
+                    }
                 }
         }
     }

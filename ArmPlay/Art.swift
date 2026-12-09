@@ -47,6 +47,8 @@ final class Art {
             busy.insert(g.id)
             bySystem[lr, default: []].append(g)
         }
+        let need = bySystem.values.reduce(0) { $0 + $1.count }
+        Log.note("Art: \(games.count) games, \(need) need a cover" + (bySystem.isEmpty ? "" : " (" + bySystem.keys.sorted().joined(separator: ", ") + ")"))
         for (lr, list) in bySystem {
             q.async { [weak self] in
                 guard let self = self else { return }
