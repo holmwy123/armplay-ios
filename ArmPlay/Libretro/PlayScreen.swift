@@ -27,11 +27,11 @@ final class PlayViewController: UIViewController {
         screen.backgroundColor = .black
         view.addSubview(screen)
         view.addSubview(pad)
-        close.setTitle("Menu", for: .normal)
-        close.setTitleColor(.white, for: .normal)
-        close.backgroundColor = UIColor(white: 1, alpha: 0.14)
-        close.layer.cornerRadius = 16
-        close.contentEdgeInsets = UIEdgeInsets(top: 6, left: 14, bottom: 6, right: 14)
+        // the round home button (as on Android) opens the menu
+        close.setImage(UIImage(systemName: "house.fill"), for: .normal)
+        close.tintColor = .white
+        close.backgroundColor = UIColor(white: 0.55, alpha: 0.6)
+        close.layer.cornerRadius = 22
         close.addTarget(self, action: #selector(openMenu), for: .touchUpInside)
         view.addSubview(close)
         pad.layout = TouchPadView.layout(for: sys.id)
@@ -44,7 +44,7 @@ final class PlayViewController: UIViewController {
     private func hookController() {
         for c in GCController.controllers() {
             c.extendedGamepad?.buttonHome?.pressedChangedHandler = { [weak self] _, _, pressed in
-                if pressed { DispatchQueue.main.async { if self?.presentedViewController == nil { self?.openMenu() } } }
+                if pressed { DispatchQueue.main.async { guard let me = self, me.presentedViewController == nil else { return }; if me.menu == nil { me.openMenu() } else { me.closeMenu() } } }
             }
         }
         Rumble.shared.prepare()
@@ -74,41 +74,84 @@ final class PlayViewController: UIViewController {
     private var gameName: String { game.url.deletingPathExtension().lastPathComponent }
     private func stateURL(_ slot: Int) -> URL { Library.dataDir(sys.id).appendingPathComponent("States/\(gameName).state\(slot)") }
 
-    /// the in-game menu: the game waits while it's open
+    private var menu: PlayMenuView?
+
+    /// the in-game menu (looks like Android's): the game waits while it's open
     @objc private func openMenu() {
         guard let h = host else { leave(); return }
+        if menu != nil { return }
         h.setPaused(true)
-        let a = UIAlertController(title: game.title, message: nil, preferredStyle: .alert)
-        func resume() { h.setPaused(false); h.setMuted(!self.soundOn || self.fast) }
-        a.addAction(UIAlertAction(title: "Resume", style: .default) { _ in resume() })
-        a.addAction(UIAlertAction(title: "Save state\u{2026}", style: .default) { _ in self.pickSlot(save: true) })
-        a.addAction(UIAlertAction(title: "Load state\u{2026}", style: .default) { _ in self.pickSlot(save: false) })
-        a.addAction(UIAlertAction(title: "Reset game", style: .default) { _ in h.reset(); resume(); self.say("Game reset") })
-        a.addAction(UIAlertAction(title: "Screenshot", style: .default) { _ in self.screenshot(); resume() })
-        a.addAction(UIAlertAction(title: fast ? "Fast forward: On" : "Fast forward: Off", style: .default) { _ in self.fast.toggle(); h.speed = self.fast ? 3 : 1; resume(); self.say(self.fast ? "Fast forward" : "Normal speed") })
-        a.addAction(UIAlertAction(title: soundOn ? "Sound: On" : "Sound: Off", style: .default) { _ in self.soundOn.toggle(); resume() })
-        a.addAction(UIAlertAction(title: Rumble.enabled ? "Rumble: On" : "Rumble: Off", style: .default) { _ in Rumble.enabled.toggle(); resume() })
-        a.addAction(UIAlertAction(title: "Leave game", style: .destructive) { _ in self.leave() })
-        present(a, animated: true)
+        let items: [PlayMenuView.Item] = [
+            PlayMenuView.Item(symbol: "play.fill", title: { "Resume" }, action: { [weak self] in self?.closeMenu() }),
+            PlayMenuView.Item(symbol: "arrow.counterclockwise", title: { "Start over" }, action: { [weak self] in
+                h.reset(); self?.closeMenu(); self?.say("Back to the start (your in-game saves are kept)") }),
+            PlayMenuView.Item(symbol: "camera", title: { "Screenshot" }, action: { [weak self] in self?.screenshot() }),
+            PlayMenuView.Item(symbol: "forward.fill", title: { [weak self] in (self?.fast ?? false) ? "Fast forward: On" : "Fast forward: Off" }, action: { [weak self] in
+                guard let s = self else { return }; s.fast.toggle(); h.speed = s.fast ? 3 : 1 }),
+            PlayMenuView.Item(symbol: "speaker.wave.2.fill", title: { [weak self] in (self?.soundOn ?? true) ? "Sound: On" : "Sound: Off" }, action: { [weak self] in
+                self?.soundOn.toggle() }),
+            PlayMenuView.Item(symbol: "iphone.radiowaves.left.and.right", title: { Rumble.enabled ? "Rumble: On" : "Rumble: Off" }, action: { Rumble.enabled.toggle() }),
+            PlayMenuView.Item(symbol: "rectangle.portrait.and.arrow.right", title: { "Quit" }, red: true, action: { [weak self] in self?.leave() }),
+        ]
+        let m = PlayMenuView(gameName: game.title, items: items)
+        m.frame = view.bounds
+        m.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        m.slots = slotInfo()
+        m.selected = 1
+        m.onClose = { [weak self] in self?.closeMenu() }
+        m.onSave = { [weak self] n in self?.saveSlot(n) }
+        m.onLoad = { [weak self] n in self?.loadSlot(n) }
+        m.onClear = { [weak self] n in self?.clearSlot(n) }
+        view.addSubview(m)
+        menu = m
+        m.show()
     }
-    private func pickSlot(save: Bool) {
-        guard let h = host else { return }
-        let a = UIAlertController(title: save ? "Save state" : "Load state", message: nil, preferredStyle: .alert)
-        for slot in 1...3 {
-            let u = stateURL(slot)
-            let when = (try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate).flatMap { $0 }
-            let f = DateFormatter(); f.dateStyle = .short; f.timeStyle = .short
-            let label = "Slot \(slot)" + (when.map { " \u{2013} " + f.string(from: $0) } ?? " \u{2013} empty")
-            if !save && when == nil { continue }
-            a.addAction(UIAlertAction(title: label, style: .default) { _ in
-                if save {
-                    try? FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    self.say(h.saveState(to: u) ? "Saved to slot \(slot)" : "This game can\u{2019}t save states")
-                } else { self.say(h.loadState(from: u) ? "Loaded slot \(slot)" : "Couldn\u{2019}t load that state") }
-                h.setPaused(false); h.setMuted(!self.soundOn || self.fast)
-            })
+    private func closeMenu() {
+        guard let m = menu, let h = host else { menu?.removeFromSuperview(); menu = nil; return }
+        menu = nil
+        m.hide { m.removeFromSuperview() }
+        h.setPaused(false); h.setMuted(!soundOn || fast)
+    }
+    private func slotInfo() -> [PlayMenuView.Slot] {
+        var out: [PlayMenuView.Slot] = []
+        for n in 1...3 {
+            let u = stateURL(n)
+            let when = (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+            var t = "Empty"
+            if let w = when { let f = RelativeDateTimeFormatter(); f.unitsStyle = .short; t = f.localizedString(for: w, relativeTo: Date()) }
+            out.append(PlayMenuView.Slot(name: "Slot \(n)", time: t, image: when == nil ? nil : UIImage(contentsOfFile: u.path + ".png")))
         }
-        a.addAction(UIAlertAction(title: "Back", style: .cancel) { _ in self.openMenu() })
+        return out
+    }
+    private func saveSlot(_ n: Int) {
+        guard let h = host else { return }
+        let u = stateURL(n)
+        try? FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if h.saveState(to: u) {
+            if let cg = h.lastFrame {          // the slot's picture: the game as it was
+                let img = UIImage(cgImage: cg)
+                let size = CGSize(width: 360, height: max(1, 360 * img.size.height / max(1, img.size.width)))
+                let small = UIGraphicsImageRenderer(size: size).image { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
+                try? small.pngData()?.write(to: URL(fileURLWithPath: u.path + ".png"))
+            }
+            say("Saved to slot \(n)")
+        } else { say("This game can\u{2019}t save states") }
+        menu?.slots = slotInfo()
+    }
+    private func loadSlot(_ n: Int) {
+        guard let h = host else { return }
+        let u = stateURL(n)
+        guard FileManager.default.fileExists(atPath: u.path) else { say("Slot \(n) is empty"); return }
+        if h.loadState(from: u) { closeMenu(); say("Loaded slot \(n)") } else { say("Couldn\u{2019}t load that state") }
+    }
+    private func clearSlot(_ n: Int) {
+        let u = stateURL(n)
+        guard FileManager.default.fileExists(atPath: u.path) else { return }
+        let a = UIAlertController(title: "Clear slot \(n)?", message: "The saved state in this slot will be deleted.", preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: "Clear", style: .destructive) { [weak self] _ in
+            try? FileManager.default.removeItem(at: u); try? FileManager.default.removeItem(atPath: u.path + ".png")
+            self?.menu?.slots = self?.slotInfo() ?? []; self?.say("Slot \(n) cleared") })
+        a.addAction(UIAlertAction(title: "Cancel", style: .cancel))
         present(a, animated: true)
     }
     /// the picture as a PNG in Game Data > <console> > Screenshots (shows in the Files app)
@@ -138,9 +181,9 @@ final class PlayViewController: UIViewController {
         pad.frame = b
         pad.safe = sa
         pad.setNeedsLayout()
-        close.sizeToFit()
-        close.frame.origin = CGPoint(x: b.width - close.frame.width - max(12, sa.right), y: max(8, sa.top))
+        close.frame = CGRect(x: max(12, sa.left + 8), y: b.height - max(8, sa.bottom) - 52, width: 44, height: 44)
         view.bringSubviewToFront(close)
+        if let m = menu { view.bringSubviewToFront(m) }
     }
 }
 
