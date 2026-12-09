@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import MultipeerConnectivity
 
 final class LauncherViewController: UIViewController {
     let launcher = LauncherView()
@@ -26,6 +27,8 @@ final class LauncherViewController: UIViewController {
             if let url = URL(string: "shareddocuments://" + path) { UIApplication.shared.open(url) }
         }
         launcher.onImport = { [weak self] in self?.importGames() }
+        launcher.onHostParty = { [weak self] in self?.hostParty() }
+        launcher.onJoinParty = { [weak self] in self?.joinParty() }
         launcher.onWifi = { [weak self] in self?.wifiUpload() }
         folderPicker.vc = self
         launcher.onImportFolder = { [weak self] in self?.importFolder() }
@@ -107,6 +110,28 @@ final class LauncherViewController: UIViewController {
         pick.allowsMultipleSelection = false
         pick.delegate = folderPicker
         present(pick, animated: true)
+    }
+
+    // MARK: parties (friends nearby join over Bluetooth / Wi-Fi and play as players 2 to 4)
+    private func hostParty() {
+        let a = UIAlertController(title: "Your party is open", message: "", preferredStyle: .alert)
+        func refresh() {
+            let p = Party.shared.players
+            a.message = "Friends nearby: open ArmPlay, then Settings \u{203A} Multiplayer \u{203A} Join a party.\n\n" + (p.isEmpty ? "Nobody has joined yet." : "Playing: " + p.joined(separator: ", ") + "\n(player 2 is the first, then 3 and 4)")
+        }
+        refresh()
+        Party.shared.host()
+        Party.shared.onChange = { refresh() }
+        a.addAction(UIAlertAction(title: "Close party", style: .destructive) { _ in Party.shared.onChange = nil; Party.shared.stop() })
+        a.addAction(UIAlertAction(title: "Keep it open", style: .default) { _ in Party.shared.onChange = nil })
+        present(a, animated: true)
+    }
+    private func joinParty() {
+        Party.shared.stop()
+        let b = MCBrowserViewController(serviceType: Party.service, session: Party.shared.session)
+        b.minimumNumberOfPeers = 2; b.maximumNumberOfPeers = 2
+        b.delegate = self
+        present(b, animated: true)
     }
 
     private func importGames() {
@@ -212,5 +237,19 @@ final class FolderPicker: NSObject, UIDocumentPickerDelegate {
                 }
             }
         }
+    }
+}
+
+
+extension LauncherViewController: MCBrowserViewControllerDelegate {
+    func browserViewControllerDidFinish(_ browserViewController: MCBrowserViewController) {
+        browserViewController.dismiss(animated: true) { [weak self] in
+            guard let self = self, Party.shared.connectedToHost else { return }
+            self.present(GuestPadViewController(), animated: true)
+        }
+    }
+    func browserViewControllerWasCancelled(_ browserViewController: MCBrowserViewController) {
+        Party.shared.stop()
+        browserViewController.dismiss(animated: true)
     }
 }

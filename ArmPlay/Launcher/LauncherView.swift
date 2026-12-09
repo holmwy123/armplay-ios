@@ -13,6 +13,8 @@ final class LauncherView: UIView {
     var onImport: (() -> Void)?
     var onImportFolder: (() -> Void)?
     var onWifi: (() -> Void)?
+    var onHostParty: (() -> Void)?
+    var onJoinParty: (() -> Void)?
 
     /// the see-through layer with the words, buttons and top bar
     final class HUD: UIView {
@@ -831,7 +833,8 @@ final class LauncherView: UIView {
         play += soon(["Quick menu", "Performance display", "Volume"])
 
         var multi: [SetItem] = [hd("Party")]
-        multi += soon(["Party", "Join a party"])
+        multi.append(SetItem(label: "Host a party", value: "Friends nearby join as players 2\u{2013}4", action: { [weak self] in self?.settingsOpen = false; self?.onHostParty?() }))
+        multi.append(SetItem(label: "Join a party", value: "Use this phone as a controller", action: { [weak self] in self?.settingsOpen = false; self?.onJoinParty?() }))
         multi.append(hd("PalPass"))
         multi += soon(["PalPass", "PalPass friends", "Challenges"])
         multi.append(hd("Discord"))

@@ -230,8 +230,9 @@ final class LibretroHost {
     }
     static let pollCb: retro_input_poll_t = { LibretroHost.current?.pollInput() }
     static let stateCb: retro_input_state_t = { port, device, index, id in
-        guard port == 0, device == 1, let h = LibretroHost.current else { return 0 }
+        guard device == 1, let h = LibretroHost.current else { return 0 }
         if id > 15 { return 0 }
+        if port >= 1 { return (Party.shared.mask(port: Int(port)) >> id) & 1 == 1 ? 1 : 0 }          // a friend who joined the party
         return ((h.padMask | h.touchMask) >> id) & 1 == 1 ? 1 : 0
     }
 

@@ -32,6 +32,8 @@ targets:
         # shows ArmPlay's folder in the Files app and in Finder / Apple Devices > File Sharing (Xcode ignores these as INFOPLIST_KEY_ settings)
         NSLocalNetworkUsageDescription: ArmPlay shows a web page on your Wi-Fi so you can send games to the phone from a computer.
         CADisableMinimumFrameDurationOnPhone: true          # lets the screen run at 120 Hz
+        NSBonjourServices: ["_armplay-party._tcp", "_armplay-party._udp"]
+        NSBluetoothAlwaysUsageDescription: ArmPlay uses Bluetooth so friends nearby can join your party and play with you.
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
     entitlements:
