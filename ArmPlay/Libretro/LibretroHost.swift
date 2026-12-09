@@ -49,6 +49,7 @@ final class LibretroHost {
     private var padMask: UInt32 = 0
     private var lastSave = Data()
     private var frameCount = 0
+    private var dgRuns = 0, dgVideo = 0, dgPic = 0, dgNonBlack = 0, dgRunTime = 0.0, dgLogs = 0, dgSince = CACurrentMediaTime()   // (diagnostics: is the core drawing, and how fast does it run)
 
     init(frameworkName: String, game: URL, saveDir: URL, systemDir: URL) {
         self.frameworkName = frameworkName; self.game = game; self.saveDir = saveDir; self.systemDir = systemDir
@@ -171,7 +172,13 @@ final class LibretroHost {
         var next = CACurrentMediaTime()
         while running {
             if paused { Thread.sleep(forTimeInterval: 0.02); next = CACurrentMediaTime(); continue }
+            let t0 = CACurrentMediaTime()
             coreLock.lock(); fnRun?(); coreLock.unlock()
+            dgRuns += 1; dgRunTime += CACurrentMediaTime() - t0
+            if dgLogs < 12, CACurrentMediaTime() - dgSince >= 5 {
+                Log.note("core frames in 5 s: \(dgRuns) runs, avg \(Int(dgRunTime / Double(max(1, dgRuns)) * 1000)) ms each; video calls \(dgVideo), with a picture \(dgPic), not all black \(dgNonBlack)")
+                Log.flush(); dgLogs += 1; dgRuns = 0; dgVideo = 0; dgPic = 0; dgNonBlack = 0; dgRunTime = 0; dgSince = CACurrentMediaTime()
+            }
             frameCount += 1
             if frameCount % 600 == 0 { writeSaveRam(force: false) }
             next += 1.0 / (fps * max(1, speed))
@@ -298,7 +305,14 @@ final class LibretroHost {
     }
 
     private func video(_ data: UnsafeRawPointer?, _ w: Int, _ h: Int, _ pitch: Int) {
+        dgVideo += 1
         guard let src = data, w > 0, h > 0 else { return }          // a duplicated frame (nil): the picture stays
+        dgPic += 1
+        if pixelFormat == 1 {                                       // (a few sample pixels: is anything drawn at all?)
+            var any = false
+            for k in 0..<64 { let y = (h * k) / 64, x = (w * ((k * 7) % 64)) / 64; if (src + y * pitch).assumingMemoryBound(to: UInt32.self)[x] & 0xFFFFFF != 0 { any = true; break } }
+            if any { dgNonBlack += 1 }
+        }
         var out = Data(count: w * h * 4)
         out.withUnsafeMutableBytes { raw in
             let dst = raw.bindMemory(to: UInt32.self).baseAddress!
