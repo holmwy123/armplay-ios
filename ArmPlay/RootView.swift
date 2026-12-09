@@ -16,7 +16,7 @@ struct LogView: View {
             ScrollView { Text(log.text).font(.system(.caption, design: .monospaced)).frame(maxWidth: .infinity, alignment: .leading).padding() }
                 .navigationTitle("Log")
                 .toolbar {
-                    ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } }
+                    ToolbarItem(placement: .topBarLeading) { Button { dismiss() } label: { Image(systemName: "xmark") } }
                     ToolbarItemGroup(placement: .topBarTrailing) {
                         Button("Copy") { UIPasteboard.general.string = log.text }
                         Button("Clear") { log.clear() }
