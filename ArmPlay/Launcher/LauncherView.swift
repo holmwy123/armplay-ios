@@ -45,6 +45,9 @@ final class LauncherView: UIView {
     private var scroll: CGFloat = 0        // Home row position, in cards
     private var homeVel: CGFloat = 0       // cards per second
     private var homeGoal: Int? = nil
+    // a flick glides to the game it will land on: an ease-out that starts at the finger's speed and settles on it (the same as Android's)
+    private var gliding = false
+    private var glideFrom: CGFloat = 0, glideDist: CGFloat = 0, glideT: CGFloat = 0, glideDur: CGFloat = 0, glideTarget = 0, dragFrom = 0
     private var homeDrag = false
     private var tabX: CGFloat = 0
     private var tabXTarget: CGFloat = 0
@@ -265,7 +268,13 @@ final class LauncherView: UIView {
         var moving = false
         let n = homeCount
         if tab == 0 && !homeDrag && !settingsOpen {
-            if let g = homeGoal {
+            if gliding {
+                glideT += dt
+                let k = min(1, glideT / glideDur), inv = 1 - k
+                scroll = glideFrom + glideDist * (1 - inv * inv * inv)
+                if k >= 1 { scroll = CGFloat(glideTarget); gliding = false }
+                moving = true
+            } else if let g = homeGoal {
                 let diff = CGFloat(g) - scroll
                 if abs(diff) > 0.0008 { scroll += diff * (1 - pow(0.8, f)); moving = true } else { scroll = CGFloat(g); homeGoal = nil }
             } else if abs(homeVel) > 1.0 {
@@ -410,7 +419,9 @@ final class LauncherView: UIView {
         let c = ctx; c.saveGState()
         c.addPath(UIBezierPath(roundedRect: r, cornerRadius: rad).cgPath)
         c.setLineWidth(width); c.replacePathWithStrokedPath(); c.clip()
-        c.drawLinearGradient(g, start: CGPoint(x: 0, y: r.minY), end: CGPoint(x: 0, y: r.maxY), options: [])
+        // (extended past both ends: the stroke runs half its width above and below the path's own top and bottom, and without these it was never painted there,
+        // which is what cut the highlight's top and bottom lines off)
+        c.drawLinearGradient(g, start: CGPoint(x: 0, y: r.minY), end: CGPoint(x: 0, y: r.maxY), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
         c.restoreGState()
     }
     private func outline(_ r: CGRect, _ rad: CGFloat) {
@@ -1090,6 +1101,17 @@ final class LauncherView: UIView {
     }
     private func play(_ g: Game) { onPlay?(g) }
 
+    /// glide to card `target`, starting at speed v (cards/s) if it's heading that way, else a gentle ease
+    private func glideTo(_ target: Int, _ v: CGFloat) {
+        glideTarget = target; glideFrom = scroll; glideDist = CGFloat(target) - scroll; glideT = 0
+        let d = abs(glideDist)
+        // how long: matched to the finger's speed (an ease-out starts at 3 x distance / time), never rushed or dragged out
+        glideDur = d < 0.002 ? 0 : ((v * glideDist > 0 && abs(v) > 0.1) ? max(0.4, min(2.8, 3 * d / abs(v))) : 0.45)
+        gliding = glideDur > 0
+        if !gliding { scroll = CGFloat(target) }
+        kick()
+    }
+
     @objc private func pan(_ gr: UIPanGestureRecognizer) {
         let t = gr.translation(in: self), v = gr.velocity(in: self)
         if settingsOpen {
@@ -1107,12 +1129,17 @@ final class LauncherView: UIView {
         if tab == 0 && tabX < 0.5 {
             let spx = cardW * 0.92
             switch gr.state {
-            case .began: homeDrag = true; homeVel = 0; homeGoal = nil; panStartScroll = scroll
+            case .began: homeDrag = true; homeVel = 0; homeGoal = nil; gliding = false; panStartScroll = scroll; dragFrom = Int(scroll.rounded())
             case .changed:
                 scroll = max(0, min(CGFloat(homeCount - 1), panStartScroll - t.x / spx))
                 syncSel(); layoutAll(); flushHud()
             case .ended, .cancelled:
-                homeDrag = false; homeVel = max(-14, min(14, -v.x / spx)); kick()
+                homeDrag = false; homeVel = 0
+                let vc = -v.x / spx                                   // cards per second
+                var target = Int((scroll + vc / 1.5).rounded())         // a hard flick carries a long way, a soft one a little
+                if target == dragFrom && abs(scroll - CGFloat(dragFrom)) > 0.12 { target = dragFrom + (scroll > CGFloat(dragFrom) ? 1 : -1) }
+                target = max(0, min(homeCount - 1, target))
+                glideTo(target, vc)
             default: break
             }
         } else if tab == 1 {

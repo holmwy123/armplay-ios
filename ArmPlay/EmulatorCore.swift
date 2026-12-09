@@ -34,7 +34,7 @@ enum Systems {
         SystemInfo(id: "gc", title: "GameCube", extensions: ["iso", "gcm", "gcz", "rvz", "ciso", "dol", "elf"], plan: "tryout", core: nil, libretro: "Nintendo - GameCube", folders: ["gamecube", "gc", "ngc", "nintendo gamecube"]),
         SystemInfo(id: "wii", title: "Wii", extensions: ["iso", "wbfs", "rvz", "gcz", "ciso", "wad", "wia"], plan: "tryout", core: nil, libretro: "Nintendo - Wii", folders: ["wii", "nintendo wii"]),
         SystemInfo(id: "wiiu", title: "Wii U", extensions: ["wua", "wud", "wux", "rpx"], plan: "tryout", core: nil, libretro: "Nintendo - Wii U", folders: ["wii u", "wiiu"]),
-        SystemInfo(id: "switch", title: "Switch", extensions: ["nsp", "xci", "nca", "nro"], plan: "later", core: nil, libretro: nil, folders: ["switch", "nintendo switch", "nsw"]),
+        SystemInfo(id: "switch", title: "Switch", extensions: ["nsp", "xci", "nca", "nro"], plan: "later", core: nil, libretro: "Nintendo - Nintendo Switch", folders: ["switch", "nintendo switch", "nsw"]),
         SystemInfo(id: "xbox", title: "Xbox", extensions: ["iso", "xiso"], plan: "later", core: nil, libretro: "Microsoft - Xbox", folders: ["xbox", "original xbox", "microsoft xbox"]),
         SystemInfo(id: "x360", title: "Xbox 360", extensions: ["iso", "xex", "zar"], plan: "later", core: nil, libretro: "Microsoft - Xbox 360", folders: ["xbox 360", "x360", "xbox360", "360"]),
         SystemInfo(id: "3ds", title: "3DS", extensions: ["3ds", "cia", "cci", "cxi", "3dsx", "app", "z3dsx"], plan: "tryout", core: nil, libretro: "Nintendo - Nintendo 3DS", folders: ["3ds", "n3ds", "nintendo 3ds"]),
