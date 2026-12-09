@@ -1075,17 +1075,67 @@ final class LauncherView: UIView {
     // MARK: start-up logo (the same one the icon has), played when the app opens and from Settings > Profile
     private var bootAt: CFTimeInterval = 0
     func playBoot() { bootAt = CACurrentMediaTime(); kick() }
+    /// Android's start-up animation: the controller body grows from a thin line (across, then up), then the D-pad and the two buttons
+    /// punch out of it one after the other, and the name fades in under it, exactly as wide as the controller
+    private func bootEase(_ x: CGFloat) -> CGFloat {          // fast out, slow in (Android's cubic-bezier 0.4, 0, 0.2, 1)
+        let x = max(0, min(1, x)); var lo: CGFloat = 0, hi: CGFloat = 1, t = x
+        func bx(_ t: CGFloat) -> CGFloat { let m = 1 - t; return 3 * m * m * t * 0.4 + 3 * m * t * t * 0.2 + t * t * t }
+        for _ in 0..<20 { t = (lo + hi) / 2; if bx(t) < x { lo = t } else { hi = t } }
+        let m = 1 - t; return 3 * m * t * t * 1 + t * t * t           // y(t): control points (0.4,0) (0.2,1)
+    }
+    private func bootOvershoot(_ x: CGFloat) -> CGFloat {      // Android's overshoot interpolator (tension 2)
+        let x = max(0, min(1, x)); let a = x - 1
+        return a * a * (3 * a + 2) + 1
+    }
     private func drawBoot() {
-        let t = CACurrentMediaTime() - bootAt
+        let t = CGFloat(CACurrentMediaTime() - bootAt)
         guard bootAt > 0 else { return }
         if t > 2.1 { bootAt = 0; return }
         let fade = t < 1.6 ? 1.0 : max(0, 1 - (t - 1.6) / 0.5)
         argb(0xFF0B0D12).withAlphaComponent(CGFloat(fade)).setFill(); UIRectFill(bounds)
-        let k = CGFloat(min(1, t / 0.6)); let ease = 1 - pow(1 - k, 3)
-        let s = 44 * u * (0.8 + 0.2 * ease)
-        let c = ctx; c.saveGState(); c.setAlpha(CGFloat(fade) * ease)
-        drawLogo(W / 2, H / 2 - 12 * u, s)
-        text("ArmPlay", W / 2, H / 2 + 52 * u, font(26 * u, .bold), .white, align: 1)
+        let c = ctx; c.saveGState(); c.setAlpha(CGFloat(fade))
+        let v = min(310, min(W, H) * 0.85)          // the picture's square (310 dp on a big screen, else 85% of the short side)
+        let k = v / 108 * 0.92
+        let logoW = v * 0.92 * 60 / 108, logoH = logoW * 34.8 / 60
+        // pieces: (pivot, scaleX, scaleY, colour, path)
+        func piece(_ px: CGFloat, _ py: CGFloat, _ sx: CGFloat, _ sy: CGFloat, _ colour: UIColor, _ path: UIBezierPath) {
+            guard sx > 0.0001, sy > 0.0001 else { return }
+            c.saveGState()
+            c.translateBy(x: W / 2, y: H / 2); c.scaleBy(x: k, y: k); c.translateBy(x: -54, y: -54)
+            c.translateBy(x: px, y: py); c.scaleBy(x: sx, y: sy); c.translateBy(x: -px, y: -py)
+            colour.setFill(); path.fill()
+            c.restoreGState()
+        }
+        let body = UIBezierPath(roundedRect: CGRect(x: 24, y: 36.6, width: 60, height: 34.8), cornerRadius: 9)
+        piece(54, 54, bootEase(t / 0.252), 0.05 + 0.95 * bootEase((t - 0.252) / 0.308), .white, body)
+        let d = UIBezierPath()
+        d.move(to: CGPoint(x: 36.8, y: 44.5)); d.addQuadCurve(to: CGPoint(x: 38.1, y: 43.2), controlPoint: CGPoint(x: 36.8, y: 43.2))
+        d.addLine(to: CGPoint(x: 42.7, y: 43.2)); d.addQuadCurve(to: CGPoint(x: 44, y: 44.5), controlPoint: CGPoint(x: 44, y: 43.2))
+        d.addLine(to: CGPoint(x: 44, y: 50.4)); d.addLine(to: CGPoint(x: 49.1, y: 50.4))
+        d.addQuadCurve(to: CGPoint(x: 50.4, y: 51.7), controlPoint: CGPoint(x: 50.4, y: 50.4))
+        d.addLine(to: CGPoint(x: 50.4, y: 56.3)); d.addQuadCurve(to: CGPoint(x: 49.1, y: 57.6), controlPoint: CGPoint(x: 50.4, y: 57.6))
+        d.addLine(to: CGPoint(x: 44, y: 57.6)); d.addLine(to: CGPoint(x: 44, y: 63.5))
+        d.addQuadCurve(to: CGPoint(x: 42.7, y: 64.8), controlPoint: CGPoint(x: 44, y: 64.8))
+        d.addLine(to: CGPoint(x: 38.1, y: 64.8)); d.addQuadCurve(to: CGPoint(x: 36.8, y: 63.5), controlPoint: CGPoint(x: 36.8, y: 64.8))
+        d.addLine(to: CGPoint(x: 36.8, y: 57.6)); d.addLine(to: CGPoint(x: 31.7, y: 57.6))
+        d.addQuadCurve(to: CGPoint(x: 30.4, y: 56.3), controlPoint: CGPoint(x: 30.4, y: 57.6))
+        d.addLine(to: CGPoint(x: 30.4, y: 51.7)); d.addQuadCurve(to: CGPoint(x: 31.7, y: 50.4), controlPoint: CGPoint(x: 30.4, y: 50.4))
+        d.addLine(to: CGPoint(x: 36.8, y: 50.4)); d.close()
+        let sDpad = bootOvershoot((t - 0.475) / 0.275)
+        piece(40.4, 54, sDpad, sDpad, argb(0xFF0B0D12), d)
+        let sB1 = bootOvershoot((t - 0.6) / 0.275)
+        piece(64.11, 55.82, sB1, sB1, argb(0xFF0B0D12), UIBezierPath(ovalIn: CGRect(x: 60.21, y: 51.92, width: 7.8, height: 7.8)))
+        let sB2 = bootOvershoot((t - 0.7) / 0.275)
+        piece(74.49, 50.98, sB2, sB2, argb(0xFF0B0D12), UIBezierPath(ovalIn: CGRect(x: 70.59, y: 47.08, width: 7.8, height: 7.8)))
+        // the name, under the controller, as wide as it
+        let probe = font(100, .bold)
+        let size = logoW * 100 / measure("ArmPlay", probe)
+        let f = font(size, .bold)
+        let gap = logoW * 0.115 - size * 0.21
+        let a = bootEase(max(0, min(1, (t - 0.375) / 0.375)))
+        let baseline = H / 2 + logoH / 2 + gap + f.capHeight + logoW * 0.05 * (1 - a)
+        c.setAlpha(CGFloat(fade) * a)
+        text("ArmPlay", W / 2, baseline, f, .white, align: 1)
         c.restoreGState()
     }
 
