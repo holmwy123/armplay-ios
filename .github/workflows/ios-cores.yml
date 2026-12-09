@@ -7,7 +7,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        core: [quicknes, mgba, snes9x, genesis, pcefast, stella, handy, ngp, wswan, prosystem, pcsx, picodrive, bsnes, melonds, mupen]
+        core: [quicknes, mgba, snes9x, genesis, pcefast, stella, handy, ngp, wswan, prosystem, pcsx, picodrive, bsnes, melonds, mupen, dolphin]
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
       - name: Build ${{ matrix.core }}
@@ -24,6 +25,7 @@ jobs:
             wswan)     bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/beetle-wswan-libretro . Makefile WonderSwan ;;
             prosystem) bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/prosystem-libretro . Makefile ProSystem ;;
             pcsx)      bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/pcsx_rearmed . Makefile.libretro PCSX DYNAREC=0 ;;
+            dolphin)   bash cores/scripts/build-dolphin.sh "$PWD/out" ;;
             picodrive) RECURSE=1 bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/picodrive . Makefile.libretro PicoDrive ;;
             bsnes)     bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/bsnes-mercury . Makefile Bsnes profile=balanced ;;
             melonds)   bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/melonDS . Makefile MelonDS HAVE_JIT=0 ;;

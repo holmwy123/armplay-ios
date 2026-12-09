@@ -31,8 +31,8 @@ enum Systems {
     static func byId(_ id: String) -> SystemInfo? { all.first { $0.id == id } }
     /// every console ArmPlay on Android knows, so the folders and sorting work for all of them (core: nil = can't play it yet)
     static let all: [SystemInfo] = [
-        SystemInfo(id: "gc", title: "GameCube", extensions: ["iso", "gcm", "gcz", "rvz", "ciso", "dol", "elf"], plan: "tryout", core: nil, libretro: "Nintendo - GameCube", folders: ["gamecube", "gc", "ngc", "nintendo gamecube"]),
-        SystemInfo(id: "wii", title: "Wii", extensions: ["iso", "wbfs", "rvz", "gcz", "ciso", "wad", "wia"], plan: "tryout", core: nil, libretro: "Nintendo - Wii", folders: ["wii", "nintendo wii"]),
+        SystemInfo(id: "gc", title: "GameCube", extensions: ["iso", "gcm", "gcz", "rvz", "ciso", "dol", "elf"], plan: "tryout", core: "Dolphin", libretro: "Nintendo - GameCube", folders: ["gamecube", "gc", "ngc", "nintendo gamecube"]),
+        SystemInfo(id: "wii", title: "Wii", extensions: ["iso", "wbfs", "rvz", "gcz", "ciso", "wad", "wia"], plan: "tryout", core: "Dolphin", libretro: "Nintendo - Wii", folders: ["wii", "nintendo wii"]),
         SystemInfo(id: "wiiu", title: "Wii U", extensions: ["wua", "wud", "wux", "rpx"], plan: "tryout", core: nil, libretro: "Nintendo - Wii U", folders: ["wii u", "wiiu"]),
         SystemInfo(id: "switch", title: "Switch", extensions: ["nsp", "xci", "nca", "nro"], plan: "later", core: nil, libretro: "Nintendo - Nintendo Switch", folders: ["switch", "nintendo switch", "nsw"]),
         SystemInfo(id: "xbox", title: "Xbox", extensions: ["iso", "xiso"], plan: "later", core: nil, libretro: "Microsoft - Xbox", folders: ["xbox", "original xbox", "microsoft xbox"]),

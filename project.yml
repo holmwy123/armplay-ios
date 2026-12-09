@@ -59,6 +59,9 @@ targets:
       - framework: Frameworks/Mupen64Plus.framework
         embed: true
         codeSign: true
+      - framework: Frameworks/Dolphin.framework
+        embed: true
+        codeSign: true
     info:
       path: ArmPlay/Info.plist
       properties:
