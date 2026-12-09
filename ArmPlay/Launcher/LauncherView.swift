@@ -843,6 +843,9 @@ final class LauncherView: UIView {
 
         var play: [SetItem] = [hd("Controller")]
         play.append(toggle("Rumble", "rumble", true, sub: "Buzz the controller (or the phone) when a game rumbles", then: { Rumble.shared.stop() }))
+        play.append(SetItem(label: "Rumble strength", value: Rumble.levels[Rumble.level], sub: "How hard the controller or phone buzzes when a game rumbles", action: { [weak self] in
+            Rumble.level = (Rumble.level + 1) % 4; Rumble.test(); self?.setPageImg = nil; self?.needsHud = true; self?.kick() }))
+        play.append(toggle("Use controller rumble", "rumbleController", true, sub: "On: a connected controller buzzes if it can. Off: always the phone", then: { Rumble.shared.stop() }))
         play += soon(["Controller shortcuts", "Screenshot"])
         play.append(hd("Over your games"))
         play += soon(["Quick menu", "Performance display", "Volume"])
@@ -923,7 +926,9 @@ final class LauncherView: UIView {
     private static let ciCtx = CIContext()
     private var setBg: UIImage?
 
-    private func openSettings() { snapBehind(); setPageImg = nil; settingsOpen = true; setY = 0; setVel = 0; needsHud = true; kick() }
+    /// a glide still going when something opens over the row ends at the game it was heading to, so the row is already there when it comes back
+    private func finishGlide() { if gliding { scroll = CGFloat(glideTarget); gliding = false }; homeVel = 0; homeGoal = nil; scroll = scroll.rounded(); syncSel() }
+    private func openSettings() { finishGlide(); snapBehind(); setPageImg = nil; settingsOpen = true; setY = 0; setVel = 0; needsHud = true; kick() }
     private func closeSettings() { settingsOpen = false; needsHud = true; kick() }
 
     /// the page's tiles, drawn once into a tall picture; scrolling only slides the picture

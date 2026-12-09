@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import GameController
 import CoreHaptics
 
@@ -8,6 +9,23 @@ final class Rumble {
     static var enabled: Bool {
         get { UserDefaults.standard.object(forKey: "rumble") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "rumble"); if !newValue { shared.stop() } }
+    }
+    /// how strong game rumble is: Light, Medium, Strong (the default), Max (as Android's Rumble strength)
+    static let levels = ["Light", "Medium", "Strong", "Max"]
+    static var level: Int {
+        get { min(3, max(0, UserDefaults.standard.object(forKey: "rumbleLevel") as? Int ?? 2)) }
+        set { UserDefaults.standard.set(newValue, forKey: "rumbleLevel") }
+    }
+    private static var mult: Float { [0.3, 0.6, 0.85, 1.0][level] }
+    /// a controller's motors when it has them (else the phone), or always the phone
+    static var useController: Bool {
+        get { UserDefaults.standard.object(forKey: "rumbleController") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "rumbleController") }
+    }
+    /// a short buzz at the chosen strength, so the setting can be felt as it's changed
+    static func test() {
+        let g = UIImpactFeedbackGenerator(style: level >= 2 ? .heavy : (level == 1 ? .medium : .light))
+        g.impactOccurred(intensity: CGFloat(min(1, mult + 0.15)))
     }
     private let q = DispatchQueue(label: "armplay.rumble")
     private var engines: [CHHapticEngine] = []
@@ -20,7 +38,7 @@ final class Rumble {
         q.async {
             self.teardown()
             var made: [CHHapticEngine] = []
-            if let h = GCController.controllers().first(where: { $0.haptics != nil })?.haptics, let e = h.createEngine(withLocality: .default) { made.append(e) }
+            if Rumble.useController, let h = GCController.controllers().first(where: { $0.haptics != nil })?.haptics, let e = h.createEngine(withLocality: .default) { made.append(e) }
             else if CHHapticEngine.capabilitiesForHardware().supportsHaptics, let e = try? CHHapticEngine() { made.append(e) }
             for e in made { e.isAutoShutdownEnabled = false; e.resetHandler = { [weak self] in self?.q.async { self?.active = false; try? e.start() } }; try? e.start() }
             self.engines = made
@@ -36,7 +54,7 @@ final class Rumble {
     }
 
     private func apply() {
-        let level = Float(max(strong, light)) / 65535
+        let level = min(1, Float(max(strong, light)) / 65535 * Rumble.mult)
         guard Rumble.enabled, level > 0.01, !engines.isEmpty else { stopPlayers(); return }
         if !active {
             players = engines.compactMap { e in

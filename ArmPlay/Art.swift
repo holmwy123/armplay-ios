@@ -87,25 +87,24 @@ final class Art {
         let f = Art.dir.appendingPathComponent("index-" + lr.replacingOccurrences(of: " ", with: "_") + ".json")
         if let at = (try? f.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate, Date().timeIntervalSince(at) < 7 * 86400,
            let d = try? Data(contentsOf: f), let m = try? JSONDecoder().decode([String: [String]].self, from: d), !m.isEmpty { return m }
-        var enc = CharacterSet.urlPathAllowed; enc.remove(charactersIn: "&+?#")
-        guard let l = lr.addingPercentEncoding(withAllowedCharacters: enc), let url = URL(string: "https://thumbnails.libretro.com/\(l)/Named_Boxarts/") else { return [:] }
-        var req = URLRequest(url: url); req.timeoutInterval = 40
-        let sem = DispatchSemaphore(value: 0); var html: String?
-        URLSession.shared.dataTask(with: req) { d, r, e in
-            if let h = r as? HTTPURLResponse, h.statusCode == 200, let d = d { html = String(decoding: d, as: UTF8.self) }
-            else { Log.note("Art: \(lr): the cover list didn't load (\((r as? HTTPURLResponse)?.statusCode ?? 0) \(e?.localizedDescription ?? ""))") }
-            sem.signal()
-        }.resume(); sem.wait()
-        guard let page = html else { return [:] }
+        // the list of the set's files comes from GitHub's file tree (the libretro-thumbnails repository for this console), as on Android: the
+        // thumbnails server itself doesn't offer a folder listing
         var out: [String: [String]] = [:]
-        var rest = Substring(page)
-        while let a = rest.range(of: "href=\"") {
-            rest = rest[a.upperBound...]
-            guard let e = rest.firstIndex(of: "\"") else { break }
-            let raw = String(rest[..<e]); rest = rest[e...]
-            guard raw.lowercased().hasSuffix(".png"), let dec = raw.removingPercentEncoding else { continue }
-            let name = String(dec.dropLast(4)).replacingOccurrences(of: "&amp;", with: "&")
-            out[Art.key(name), default: []].append(name)
+        let repo = lr.replacingOccurrences(of: " ", with: "_")
+        for branch in ["master", "main"] {
+            guard let url = URL(string: "https://api.github.com/repos/libretro-thumbnails/\(repo)/git/trees/\(branch)?recursive=1") else { continue }
+            var req = URLRequest(url: url); req.timeoutInterval = 60; req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+            let sem = DispatchSemaphore(value: 0); var body: Data?; var code = 0
+            URLSession.shared.dataTask(with: req) { d, r, _ in code = (r as? HTTPURLResponse)?.statusCode ?? 0; if code == 200 { body = d }; sem.signal() }.resume(); sem.wait()
+            guard let data = body, let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let tree = json["tree"] as? [[String: Any]] else {
+                Log.note("Art: \(lr): the cover list from GitHub (\(branch)) didn't load (status \(code))"); continue
+            }
+            for e in tree {
+                guard let path = e["path"] as? String, path.hasPrefix("Named_Boxarts/"), path.hasSuffix(".png") else { continue }
+                let name = String(path.dropFirst("Named_Boxarts/".count).dropLast(4))
+                out[Art.key(name), default: []].append(name)
+            }
+            if !out.isEmpty { break }
         }
         if !out.isEmpty, let d = try? JSONEncoder().encode(out) { try? d.write(to: f) }
         return out
