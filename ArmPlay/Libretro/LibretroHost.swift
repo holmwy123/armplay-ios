@@ -24,6 +24,12 @@ final class LibretroHost {
     private var fnSerSize: retro_serialize_size_fn?
     private var fnSer: retro_serialize_fn?
     private var fnUnser: retro_unserialize_fn?
+    private var fnReset: retro_void_fn?
+    private let coreLock = NSLock()          // (one thing at a time touches the core: a frame, a state, a reset)
+    /// 1 = normal; more = fast forward
+    var speed: Double = 1
+    /// the newest picture (for screenshots)
+    private(set) var lastFrame: CGImage?
 
     private(set) var pixelFormat: Int32 = 0
     private var fps = 60.0
@@ -82,6 +88,7 @@ final class LibretroHost {
         fnSerSize = sym("retro_serialize_size", retro_serialize_size_fn.self)
         fnSer = sym("retro_serialize", retro_serialize_fn.self)
         fnUnser = sym("retro_unserialize", retro_unserialize_fn.self)
+        fnReset = sym("retro_reset", retro_void_fn.self)
 
         try? FileManager.default.createDirectory(at: saveDir, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: systemDir, withIntermediateDirectories: true)
@@ -155,18 +162,18 @@ final class LibretroHost {
         Log.note("core: \(frameworkName) stopped")
     }
 
+    func setMuted(_ m: Bool) { audio?.setMuted(m) }
     func setPaused(_ p: Bool) { paused = p; audio?.setMuted(p) }
 
     // MARK: the frame loop
     private func loop() {
-        let frameTime = 1.0 / fps
         var next = CACurrentMediaTime()
         while running {
             if paused { Thread.sleep(forTimeInterval: 0.02); next = CACurrentMediaTime(); continue }
-            fnRun?()
+            coreLock.lock(); fnRun?(); coreLock.unlock()
             frameCount += 1
             if frameCount % 600 == 0 { writeSaveRam(force: false) }
-            next += frameTime
+            next += 1.0 / (fps * max(1, speed))
             let now = CACurrentMediaTime()
             if next > now { Thread.sleep(forTimeInterval: next - now) }
             else if now - next > 0.25 { next = now }
@@ -194,7 +201,9 @@ final class LibretroHost {
     }
 
     // MARK: states
+    func reset() { coreLock.lock(); fnReset?(); coreLock.unlock() }
     func saveState(to url: URL) -> Bool {
+        coreLock.lock(); defer { coreLock.unlock() }
         guard let sz = fnSerSize, let ser = fnSer else { return false }
         let n = sz(); guard n > 0 else { return false }
         var d = Data(count: n)
@@ -203,6 +212,7 @@ final class LibretroHost {
         return ok
     }
     func loadState(from url: URL) -> Bool {
+        coreLock.lock(); defer { coreLock.unlock() }
         guard let un = fnUnser, let d = try? Data(contentsOf: url) else { return false }
         return d.withUnsafeBytes { un($0.baseAddress, d.count) }
     }
@@ -297,6 +307,7 @@ final class LibretroHost {
         if let img = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: info, provider: provider, decode: nil,
                              shouldInterpolate: false, intent: .defaultIntent) {
+            lastFrame = img
             onFrame?(img)
         }
     }

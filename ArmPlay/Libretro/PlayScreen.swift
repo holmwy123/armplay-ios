@@ -26,12 +26,12 @@ final class PlayViewController: UIViewController {
         screen.backgroundColor = .black
         view.addSubview(screen)
         view.addSubview(pad)
-        close.setTitle("Leave game", for: .normal)
+        close.setTitle("Menu", for: .normal)
         close.setTitleColor(.white, for: .normal)
         close.backgroundColor = UIColor(white: 1, alpha: 0.14)
         close.layer.cornerRadius = 16
         close.contentEdgeInsets = UIEdgeInsets(top: 6, left: 14, bottom: 6, right: 14)
-        close.addTarget(self, action: #selector(leave), for: .touchUpInside)
+        close.addTarget(self, action: #selector(openMenu), for: .touchUpInside)
         view.addSubview(close)
         pad.onChange = { [weak self] held in self?.host?.touchMask = held }
         startGame()
@@ -46,6 +46,66 @@ final class PlayViewController: UIViewController {
         host = h
         Log.note("play: \(game.title) on \(fw)")
         if !h.start() { Log.note("play: couldn't start \(game.title)"); host = nil }
+    }
+
+    private var fast = false, soundOn = true
+    private let note = UILabel()
+    private func say(_ t: String) {
+        note.text = "  " + t + "  "; note.font = .systemFont(ofSize: 14, weight: .semibold); note.textColor = .white
+        note.backgroundColor = UIColor(white: 0, alpha: 0.65); note.layer.cornerRadius = 12; note.clipsToBounds = true
+        note.sizeToFit(); note.frame.size.height = 26
+        note.center = CGPoint(x: view.bounds.midX, y: max(view.safeAreaInsets.top, 8) + 24)
+        view.addSubview(note); note.alpha = 1
+        UIView.animate(withDuration: 0.4, delay: 1.6, options: []) { self.note.alpha = 0 }
+    }
+    private var gameName: String { game.url.deletingPathExtension().lastPathComponent }
+    private func stateURL(_ slot: Int) -> URL { Library.dataDir(sys.id).appendingPathComponent("States/\(gameName).state\(slot)") }
+
+    /// the in-game menu: the game waits while it's open
+    @objc private func openMenu() {
+        guard let h = host else { leave(); return }
+        h.setPaused(true)
+        let a = UIAlertController(title: game.title, message: nil, preferredStyle: .alert)
+        func resume() { h.setPaused(false); h.setMuted(!self.soundOn || self.fast) }
+        a.addAction(UIAlertAction(title: "Resume", style: .default) { _ in resume() })
+        a.addAction(UIAlertAction(title: "Save state\u{2026}", style: .default) { _ in self.pickSlot(save: true) })
+        a.addAction(UIAlertAction(title: "Load state\u{2026}", style: .default) { _ in self.pickSlot(save: false) })
+        a.addAction(UIAlertAction(title: "Reset game", style: .default) { _ in h.reset(); resume(); self.say("Game reset") })
+        a.addAction(UIAlertAction(title: "Screenshot", style: .default) { _ in self.screenshot(); resume() })
+        a.addAction(UIAlertAction(title: fast ? "Fast forward: On" : "Fast forward: Off", style: .default) { _ in self.fast.toggle(); h.speed = self.fast ? 3 : 1; resume(); self.say(self.fast ? "Fast forward" : "Normal speed") })
+        a.addAction(UIAlertAction(title: soundOn ? "Sound: On" : "Sound: Off", style: .default) { _ in self.soundOn.toggle(); resume() })
+        a.addAction(UIAlertAction(title: Rumble.enabled ? "Rumble: On" : "Rumble: Off", style: .default) { _ in Rumble.enabled.toggle(); resume() })
+        a.addAction(UIAlertAction(title: "Leave game", style: .destructive) { _ in self.leave() })
+        present(a, animated: true)
+    }
+    private func pickSlot(save: Bool) {
+        guard let h = host else { return }
+        let a = UIAlertController(title: save ? "Save state" : "Load state", message: nil, preferredStyle: .alert)
+        for slot in 1...3 {
+            let u = stateURL(slot)
+            let when = (try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate).flatMap { $0 }
+            let f = DateFormatter(); f.dateStyle = .short; f.timeStyle = .short
+            let label = "Slot \(slot)" + (when.map { " \u{2013} " + f.string(from: $0) } ?? " \u{2013} empty")
+            if !save && when == nil { continue }
+            a.addAction(UIAlertAction(title: label, style: .default) { _ in
+                if save {
+                    try? FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    self.say(h.saveState(to: u) ? "Saved to slot \(slot)" : "This game can\u{2019}t save states")
+                } else { self.say(h.loadState(from: u) ? "Loaded slot \(slot)" : "Couldn\u{2019}t load that state") }
+                h.setPaused(false); h.setMuted(!self.soundOn || self.fast)
+            })
+        }
+        a.addAction(UIAlertAction(title: "Back", style: .cancel) { _ in self.openMenu() })
+        present(a, animated: true)
+    }
+    /// the picture as a PNG in Game Data > <console> > Screenshots (shows in the Files app)
+    private func screenshot() {
+        guard let cg = host?.lastFrame, let png = UIImage(cgImage: cg).pngData() else { say("Nothing to capture yet"); return }
+        let dir = Library.dataDir(sys.id).appendingPathComponent("Screenshots", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        let url = dir.appendingPathComponent("\(gameName) \(f.string(from: Date())).png")
+        do { try png.write(to: url); say("Screenshot saved") } catch { say("Couldn\u{2019}t save the screenshot") }
     }
 
     @objc private func leave() {
