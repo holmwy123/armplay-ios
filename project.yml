@@ -26,7 +26,7 @@ targets:
       - framework: Frameworks/mGBA.framework
         embed: true
         codeSign: true
-      - framework: Frameworks/GenesisPlusGX.framework
+      - framework: Frameworks/PicoDrive.framework
         embed: true
         codeSign: true
       - framework: Frameworks/Handy.framework
@@ -44,10 +44,19 @@ targets:
       - framework: Frameworks/ProSystem.framework
         embed: true
         codeSign: true
-      - framework: Frameworks/Snes9x.framework
+      - framework: Frameworks/Bsnes.framework
         embed: true
         codeSign: true
       - framework: Frameworks/Stella.framework
+        embed: true
+        codeSign: true
+      - framework: Frameworks/MelonDS.framework
+        embed: true
+        codeSign: true
+      - framework: Frameworks/PCEFast.framework
+        embed: true
+        codeSign: true
+      - framework: Frameworks/Mupen64Plus.framework
         embed: true
         codeSign: true
     info:

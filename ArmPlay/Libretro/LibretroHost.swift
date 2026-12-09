@@ -236,6 +236,19 @@ final class LibretroHost {
         return ((h.padMask | h.touchMask) >> id) & 1 == 1 ? 1 : 0
     }
 
+    /// core options ArmPlay sets (everything else stays at the core's own defaults)
+    static func options(for core: String) -> [String: String] {
+        switch core {
+        case "Mupen64Plus":          // no OpenGL here: the software renderer (Angrylion), and no JIT: the cached interpreter
+            return ["mupen64plus-rdp-plugin": "angrylion", "mupen64plus-rsp-plugin": "hle", "mupen64plus-cpucore": "cached_interpreter"]
+        default: return [:]
+        }
+    }
+    private static var cStrings: [String: UnsafePointer<CChar>] = [:]
+    static func cString(_ s: String) -> UnsafePointer<CChar> {
+        if let c = cStrings[s] { return c }
+        let c = UnsafePointer(strdup(s)!); cStrings[s] = c; return c
+    }
     private func environment(_ raw: UInt32, _ data: UnsafeMutableRawPointer?) -> Bool {
         let cmd = raw & 0xFFFF
         switch cmd {
@@ -243,6 +256,11 @@ final class LibretroHost {
             data?.assumingMemoryBound(to: Bool.self).pointee = true; return true
         case 6, 8, 11, 16, 18, 22, 35, 36, 42, 44, 53, 54, 55:   // messages, levels, descriptors, variables, ... (accepted, nothing to do)
             return true
+        case 15:                                        // a core option: only the ones ArmPlay sets for this core; the rest stay at the core's defaults
+            guard let d = data else { return false }
+            let v = d.assumingMemoryBound(to: UnsafePointer<CChar>?.self)          // retro_variable { key, value }
+            guard let kp = v.pointee, let val = LibretroHost.options(for: frameworkName)[String(cString: kp)] else { return false }
+            (v + 1).pointee = LibretroHost.cString(val); return true
         case 9:                                         // system directory
             data?.assumingMemoryBound(to: UnsafePointer<CChar>?.self).pointee = UnsafePointer(sysDirC); return true
         case 23:                                        // rumble interface: one function the core calls to buzz
