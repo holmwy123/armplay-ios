@@ -10,6 +10,7 @@ final class PlayViewController: UIViewController {
     private let screen = UIView()
     private let pad = TouchPadView()
     private let close = UIButton(type: .system)
+    private let home = UIButton(type: .system)
     private var aspect: CGFloat = 4.0 / 3.0
     var onClose: (() -> Void)?
 
@@ -27,13 +28,21 @@ final class PlayViewController: UIViewController {
         screen.backgroundColor = .black
         view.addSubview(screen)
         view.addSubview(pad)
-        // the round home button (as on Android) opens the menu
-        close.setImage(UIImage(systemName: "house.fill"), for: .normal)
-        close.tintColor = .white
-        close.backgroundColor = UIColor(white: 0.55, alpha: 0.6)
-        close.layer.cornerRadius = 22
+        // as on Android: a round menu button (top right) opens the menu with the save states; the round Home button (bottom left)
+        // goes back to ArmPlay's home when tapped (the game is kept where it is) and opens the quick menu when held
+        for (b, glyph, size) in [(close, "\u{2261}", CGFloat(26)), (home, "\u{2302}", CGFloat(26))] {
+            b.setTitle(glyph, for: .normal)
+            b.titleLabel?.font = .systemFont(ofSize: size, weight: .bold)
+            b.setTitleColor(.white, for: .normal)
+            b.backgroundColor = UIColor(white: 0.55, alpha: 0.6)
+            b.layer.cornerRadius = 22
+            view.addSubview(b)
+        }
         close.addTarget(self, action: #selector(openMenu), for: .touchUpInside)
-        view.addSubview(close)
+        home.addTarget(self, action: #selector(goHome), for: .touchUpInside)
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(showQuick))
+        hold.minimumPressDuration = 0.55
+        home.addGestureRecognizer(hold)
         pad.layout = TouchPadView.layout(for: sys.id)
         pad.onChange = { [weak self] held in self?.host?.touchMask = held }
         startGame()
@@ -58,7 +67,49 @@ final class PlayViewController: UIViewController {
         h.onAspect = { [weak self] a in DispatchQueue.main.async { self?.aspect = a; self?.view.setNeedsLayout() } }
         host = h
         Log.note("play: \(game.title) on \(fw)")
-        if !h.start() { Log.note("play: couldn't start \(game.title)"); host = nil }
+        if !h.start() { Log.note("play: couldn't start \(game.title)"); host = nil; return }
+        // where you left off (you went Home): the state saved then comes back
+        if resumeOK, FileManager.default.fileExists(atPath: resumeURL.path) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                guard let self = self, let h = self.host else { return }
+                if !h.loadState(from: self.resumeURL) { Log.note("play: couldn\u{2019}t go back to where you left off") }
+            }
+        }
+    }
+    /// the cores whose whole state is small enough to keep when you go Home (the Wii / GameCube's isn't)
+    private var resumeOK: Bool { !["wii", "gc"].contains(sys.id) }
+    private var resumeURL: URL { Library.dataDir(sys.id).appendingPathComponent("States/\(gameName).resume") }
+    /// Home: ArmPlay's home screen; the game is saved where it is and comes back as it was
+    @objc private func goHome() {
+        if let h = host, resumeOK {
+            try? FileManager.default.createDirectory(at: resumeURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if !h.saveState(to: resumeURL) { try? FileManager.default.removeItem(at: resumeURL) }
+        }
+        leave()
+    }
+    private var quick: QuickPanel?
+    @objc private func showQuick(_ g: UILongPressGestureRecognizer) {
+        guard g.state == .began, quick == nil, menu == nil, let h = host else { return }
+        let items: [PlayMenuView.Item] = [
+            PlayMenuView.Item(symbol: "speaker.wave.2.fill", title: { [weak self] in (self?.soundOn ?? true) ? "Sound: On" : "Sound: Off" }, action: { [weak self] in
+                guard let s = self else { return }; s.soundOn.toggle(); h.setMuted(!s.soundOn || s.fast) }),
+            PlayMenuView.Item(symbol: "forward.fill", title: { [weak self] in (self?.fast ?? false) ? "Fast forward: On" : "Fast forward: Off" }, action: { [weak self] in
+                guard let s = self else { return }; s.fast.toggle(); h.speed = s.fast ? 3 : 1; h.setMuted(!s.soundOn || s.fast) }),
+            PlayMenuView.Item(symbol: "iphone.radiowaves.left.and.right", title: { Rumble.enabled ? "Rumble: On" : "Rumble: Off" }, action: { Rumble.enabled.toggle() }),
+            PlayMenuView.Item(symbol: "camera", title: { "Screenshot" }, action: { [weak self] in self?.screenshot() }),
+        ]
+        let q = QuickPanel(items: items)
+        q.frame = view.bounds
+        q.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        q.onClose = { [weak self] in self?.closeQuick() }
+        view.addSubview(q)
+        quick = q
+        q.show()
+    }
+    private func closeQuick() {
+        guard let q = quick else { return }
+        quick = nil
+        q.hide { q.removeFromSuperview() }
     }
 
     private var fast = false, soundOn = true
@@ -84,6 +135,7 @@ final class PlayViewController: UIViewController {
         let items: [PlayMenuView.Item] = [
             PlayMenuView.Item(symbol: "play.fill", title: { "Resume" }, action: { [weak self] in self?.closeMenu() }),
             PlayMenuView.Item(symbol: "arrow.counterclockwise", title: { "Start over" }, action: { [weak self] in
+                if let s = self { try? FileManager.default.removeItem(at: s.resumeURL) }
                 h.reset(); self?.closeMenu(); self?.say("Back to the start (your in-game saves are kept)") }),
             PlayMenuView.Item(symbol: "camera", title: { "Screenshot" }, action: { [weak self] in self?.screenshot() }),
             PlayMenuView.Item(symbol: "forward.fill", title: { [weak self] in (self?.fast ?? false) ? "Fast forward: On" : "Fast forward: Off" }, action: { [weak self] in
@@ -91,7 +143,9 @@ final class PlayViewController: UIViewController {
             PlayMenuView.Item(symbol: "speaker.wave.2.fill", title: { [weak self] in (self?.soundOn ?? true) ? "Sound: On" : "Sound: Off" }, action: { [weak self] in
                 self?.soundOn.toggle() }),
             PlayMenuView.Item(symbol: "iphone.radiowaves.left.and.right", title: { Rumble.enabled ? "Rumble: On" : "Rumble: Off" }, action: { Rumble.enabled.toggle() }),
-            PlayMenuView.Item(symbol: "rectangle.portrait.and.arrow.right", title: { "Quit" }, red: true, action: { [weak self] in self?.leave() }),
+            PlayMenuView.Item(symbol: "rectangle.portrait.and.arrow.right", title: { "Quit" }, red: true, action: { [weak self] in
+                if let s = self { try? FileManager.default.removeItem(at: s.resumeURL) }
+                self?.leave() }),
         ]
         let m = PlayMenuView(gameName: game.title, items: items)
         m.frame = view.bounds
@@ -181,9 +235,12 @@ final class PlayViewController: UIViewController {
         pad.frame = b
         pad.safe = sa
         pad.setNeedsLayout()
-        close.frame = CGRect(x: max(12, sa.left + 8), y: b.height - max(8, sa.bottom) - 52, width: 44, height: 44)
+        home.frame = CGRect(x: max(12, sa.left + 8), y: b.height - max(8, sa.bottom) - 52, width: 44, height: 44)
+        close.frame = CGRect(x: b.width - 44 - max(12, sa.right + 8), y: max(8, sa.top), width: 44, height: 44)
+        view.bringSubviewToFront(home)
         view.bringSubviewToFront(close)
         if let m = menu { view.bringSubviewToFront(m) }
+        if let q = quick { view.bringSubviewToFront(q) }
     }
 }
 

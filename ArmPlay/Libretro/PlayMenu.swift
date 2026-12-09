@@ -223,3 +223,81 @@ final class PlayMenuView: UIView {
         panel.contentSize = CGSize(width: w, height: contentH + 32)
     }
 }
+
+/// The quick menu (hold Home): a small panel at the right edge over the game, like Android's. iPhone apps can't change the phone's
+/// settings, so it has what an app can do: screen brightness, and the sound / speed / rumble switches.
+final class QuickPanel: UIView {
+    var onClose: (() -> Void)?
+    private let dim = UIView()
+    private let panel = UIView()
+    private let title = UILabel()
+    private let info = UILabel()
+    private let sun = UIImageView(image: UIImage(systemName: "sun.max"))
+    private let slider = UISlider()
+    private var rows: [(MenuRow, PlayMenuView.Item)] = []
+
+    init(items: [PlayMenuView.Item]) {
+        super.init(frame: .zero)
+        dim.backgroundColor = UIColor(white: 0, alpha: 0.35)
+        dim.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapDim)))
+        addSubview(dim)
+        panel.backgroundColor = UIColor(red: 0x1C / 255, green: 0x1F / 255, blue: 0x27 / 255, alpha: 0.95)
+        panel.layer.cornerRadius = 22
+        addSubview(panel)
+        title.text = "Quick menu"
+        title.textColor = UIColor(white: 1, alpha: 0.65)
+        title.font = .systemFont(ofSize: 13)
+        panel.addSubview(title)
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        let f = DateFormatter(); f.timeStyle = .short; f.dateStyle = .none
+        let lvl = UIDevice.current.batteryLevel
+        info.text = f.string(from: Date()) + (lvl >= 0 ? "  \u{00B7}  Battery \(Int(lvl * 100))%" : "")
+        info.textColor = .white
+        info.font = .systemFont(ofSize: 15, weight: .semibold)
+        panel.addSubview(info)
+        sun.tintColor = .white
+        sun.contentMode = .scaleAspectFit
+        panel.addSubview(sun)
+        slider.minimumValue = 0.05; slider.maximumValue = 1
+        slider.value = Float(UIScreen.main.brightness)
+        slider.addTarget(self, action: #selector(brightnessChanged), for: .valueChanged)
+        panel.addSubview(slider)
+        for it in items {
+            let r = MenuRow(symbol: it.symbol, title: it.title(), red: it.red)
+            r.addTarget(self, action: #selector(rowTapped(_:)), for: .touchUpInside)
+            panel.addSubview(r)
+            rows.append((r, it))
+        }
+        panel.alpha = 0; dim.alpha = 0
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show() { UIView.animate(withDuration: 0.18, delay: 0, options: [.curveEaseOut]) { self.dim.alpha = 1; self.panel.alpha = 1 } }
+    func hide(_ done: @escaping () -> Void) { UIView.animate(withDuration: 0.14, animations: { self.alpha = 0 }, completion: { _ in done() }) }
+
+    @objc private func tapDim() { onClose?() }
+    @objc private func brightnessChanged() { UIScreen.main.brightness = CGFloat(slider.value) }
+    @objc private func rowTapped(_ s: MenuRow) {
+        for (r, it) in rows where r === s {
+            it.action()
+            for (r2, it2) in rows { r2.setTitle(it2.title()) }
+            return
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        dim.frame = bounds
+        let w: CGFloat = min(290, bounds.width * 0.6)
+        var y: CGFloat = 14
+        title.frame = CGRect(x: 18, y: y, width: w - 36, height: 20); y += 24
+        info.frame = CGRect(x: 18, y: y, width: w - 36, height: 22); y += 30
+        sun.frame = CGRect(x: 14, y: y + 6, width: 22, height: 22)
+        slider.frame = CGRect(x: 44, y: y, width: w - 44 - 16, height: 34); y += 42
+        for (r, _) in rows { r.frame = CGRect(x: 4, y: y, width: w - 8, height: 44); y += 44 }
+        y += 10
+        let h = min(y, bounds.height - 24)
+        let right = max(12, safeAreaInsets.right + 8)
+        panel.frame = CGRect(x: bounds.width - w - right, y: (bounds.height - h) / 2, width: w, height: h)
+    }
+}
