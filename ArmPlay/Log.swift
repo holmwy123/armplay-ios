@@ -41,3 +41,13 @@ enum CrashLog {
         }
     }
 }
+
+/// where a core's own log lines arrive (see LogBridge.c); only the first lines of a run, so the log stays readable
+private var coreLogLines = 0
+@_cdecl("armplay_log_line")
+func armplayLogLine(_ p: UnsafePointer<CChar>?) {
+    guard let p = p else { return }
+    coreLogLines += 1
+    if coreLogLines > 300 { return }
+    Log.note("core says: " + String(cString: p).trimmingCharacters(in: .whitespacesAndNewlines))
+}

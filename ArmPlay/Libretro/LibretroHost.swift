@@ -243,7 +243,7 @@ final class LibretroHost {
         case "Mupen64Plus":          // no OpenGL here: the software renderer (Angrylion), and no JIT: the cached interpreter
             return ["mupen64plus-rdp-plugin": "angrylion", "mupen64plus-rsp-plugin": "hle", "mupen64plus-cpucore": "cached_interpreter"]
         case "Dolphin":              // no GPU path in the app yet and no JIT: Dolphin's software renderer, the cached interpreter, no DSP JIT, no fastmem
-            return ["dolphin_renderer": "Software", "dolphin_cpu_core": "5", "dolphin_dsp_jit": "disabled", "dolphin_fastmem": "disabled", "dolphin_main_cpu_thread": "disabled"]
+            return ["dolphin_renderer": "Software", "dolphin_cpu_core": "5", "dolphin_dsp_jit": "disabled", "dolphin_fastmem": "disabled", "dolphin_main_cpu_thread": "disabled", "dolphin_log_level": "3", "dolphin_log_memmap_enabled": "enabled"]
         default: return [:]
         }
     }
@@ -265,6 +265,9 @@ final class LibretroHost {
             let v = d.assumingMemoryBound(to: UnsafePointer<CChar>?.self)          // retro_variable { key, value }
             guard let kp = v.pointee, let val = LibretroHost.options(for: frameworkName)[String(cString: kp)] else { return false }
             (v + 1).pointee = LibretroHost.cString(val); return true
+        case 27:                                        // log interface: a core's own messages go to ArmPlay's log
+            guard let d = data else { return false }
+            d.assumingMemoryBound(to: UnsafeMutableRawPointer?.self).pointee = armplay_log_fn(); return true
         case 9:                                         // system directory
             data?.assumingMemoryBound(to: UnsafePointer<CChar>?.self).pointee = UnsafePointer(sysDirC); return true
         case 23:                                        // rumble interface: one function the core calls to buzz
