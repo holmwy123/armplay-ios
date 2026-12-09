@@ -39,6 +39,10 @@ final class LauncherView: UIView {
     private var tab = 0                    // 0 Home, 1 Library
     private var settingsOpen = false
     private var filter: String? = nil      // console id, or nil for everything
+    /// consoles from newest to oldest, the same order as Android's (anything unknown at the end)
+    static let sysOrder = ["pc", "steam", "android", "switch2", "switch", "ps5", "xsx", "ps4", "xone", "wiiu", "vita", "3ds", "ps3", "x360",
+        "wii", "psp", "ds", "xbox", "ps2", "gc", "gba", "dc", "gbc", "n64", "psx", "saturn", "32x", "segacd", "gg", "snes", "gb", "genesis", "md",
+        "pce", "sms", "nes", "ngp", "wswan", "lynx", "atari7800", "atari2600", "arcade"]
     private var sortMode = 1               // 0 A–Z, 1 console, 2 recent
     private var homeSel = 0
     private var libSel = 0
@@ -162,7 +166,7 @@ final class LauncherView: UIView {
         case 0: l.sort { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
         case 2: l.sort { st.lastPlayed($0.id) > st.lastPlayed($1.id) }
         default:
-            let order = Systems.all.map { $0.id }
+            let order = LauncherView.sysOrder
             l.sort {
                 let a = order.firstIndex(of: $0.systemId) ?? 99, b = order.firstIndex(of: $1.systemId) ?? 99
                 return a != b ? a < b : $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
@@ -779,7 +783,7 @@ final class LauncherView: UIView {
         // floating buttons, bottom right
         let title = filter == nil ? "All Games" : (Systems.byId(filter!)?.title ?? "Games")
         let fl = "\(title) \u{2022} \(lib.count)"
-        let sl = "Sort: " + ["A\u{2013}Z", "Console", "Recent"][sortMode]
+        let sl = "Sort: " + ["A\u{2013}Z", "Newest system", "Recent"][sortMode]
         let bh = 32 * u, right = W - libSide, bot = H - 12 * u
         let ff = font(13 * u, .medium)
         let fw = measure(fl, ff) + 30 * u, sw = measure(sl, ff) + 30 * u
@@ -803,7 +807,7 @@ final class LauncherView: UIView {
     }
     private func ver() -> String { (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "" }
     private var setCats: [(String, [SetItem])] {
-        let sortNames: [String] = ["A\u{2013}Z", "Console", "Recent"]
+        let sortNames: [String] = ["A\u{2013}Z", "Newest system", "Recent"]
         let built = Systems.all.filter { $0.core != nil }.count
         let files: () -> Void = { [weak self] in self?.onOpenFiles?() }
         let log: () -> Void = { [weak self] in self?.onOpenLog?() }
@@ -1199,7 +1203,7 @@ final class LauncherView: UIView {
     }
 
     private func pickSort() {
-        onPickList?("Sort", ["A\u{2013}Z", "Console", "Recent"]) { [weak self] i in self?.sortMode = i; self?.setPageImg = nil; self?.rebuild(); self?.libY = 0; self?.kick() }
+        onPickList?("Sort", ["A\u{2013}Z", "Newest system", "Recent"]) { [weak self] i in self?.sortMode = i; self?.setPageImg = nil; self?.rebuild(); self?.libY = 0; self?.kick() }
     }
     private func pickFilter() {
         let sys = Systems.all.filter { s in games.contains { $0.systemId == s.id } }
