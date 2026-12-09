@@ -29,7 +29,13 @@ enum CrashLog {
     private static var fd: Int32 = -1
     static func install() {
         let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("crash-log.txt")
-        if let old = try? String(contentsOf: url), !old.isEmpty { Log.note("the last run ended in a crash:\n" + old.prefix(3000)); try? FileManager.default.removeItem(at: url) }
+        if let old = try? String(contentsOf: url), !old.isEmpty {
+            // the crash report, and what the run noted before it (the log on screen starts over at every launch)
+            let prev = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("emulator-log.txt")
+            let tail = ((try? String(contentsOf: prev)) ?? "").split(separator: "\n").suffix(60).map { String($0.prefix(300)) }.joined(separator: "\n")
+            Log.note("the last run ended in a crash:\n" + old.prefix(3000) + "\nits log before the crash:\n" + tail)
+            try? FileManager.default.removeItem(at: url)
+        }
         fd = open(url.path, O_WRONLY | O_CREAT | O_TRUNC, 0o644)
         for sig in [SIGSEGV, SIGBUS, SIGABRT, SIGILL, SIGFPE, SIGTRAP] {
             signal(sig) { s in
@@ -49,5 +55,5 @@ func armplayLogLine(_ p: UnsafePointer<CChar>?) {
     guard let p = p else { return }
     coreLogLines += 1
     if coreLogLines > 300 { return }
-    Log.note("core says: " + String(cString: p).trimmingCharacters(in: .whitespacesAndNewlines))
+    Log.note("core says: " + String(cString: p).trimmingCharacters(in: .whitespacesAndNewlines)); Log.flush()          // (written out at once: the app may crash next)
 }
