@@ -34,6 +34,7 @@ final class PlayViewController: UIViewController {
         close.contentEdgeInsets = UIEdgeInsets(top: 6, left: 14, bottom: 6, right: 14)
         close.addTarget(self, action: #selector(openMenu), for: .touchUpInside)
         view.addSubview(close)
+        pad.layout = TouchPadView.layout(for: sys.id)
         pad.onChange = { [weak self] held in self?.host?.touchMask = held }
         startGame()
         // a controller's Home / Guide button opens the same menu
@@ -147,6 +148,16 @@ final class PlayViewController: UIViewController {
 final class TouchPadView: UIView {
     var onChange: ((UInt32) -> Void)?
     var safe: UIEdgeInsets = .zero
+    /// which buttons this console has
+    enum Layout { case two, twoShoulder, full }
+    var layout: Layout = .full { didSet { setNeedsLayout() } }
+    static func layout(for id: String) -> Layout {
+        switch id {
+        case "nes", "gb", "gbc", "atari2600", "atari7800", "lynx", "ngp", "wswan", "pce", "sms", "gg": return .two
+        case "gba": return .twoShoulder
+        default: return .full
+        }
+    }
     private struct Key { let id: UInt32; let label: String; var rect: CGRect }
     private var keys: [Key] = []
     private var down: [ObjectIdentifier: UInt32] = [:]
@@ -159,7 +170,7 @@ final class TouchPadView: UIView {
         super.layoutSubviews()
         let w = bounds.width, h = bounds.height
         let land = w > h
-        let s: CGFloat = land ? min(h * 0.17, 64) : min(w * 0.17, 64)           // a button's size
+        let s: CGFloat = (layout == .full ? 1 : 1.25) * (land ? min(h * 0.17, 64) : min(w * 0.17, 64))           // a button's size
         let cx: CGFloat = land ? max(safe.left, 16) + s * 2.2 : w * 0.24
         let cy: CGFloat = land ? h * 0.66 : h * 0.78
         let ax: CGFloat = land ? w - max(safe.right, 16) - s * 2.2 : w * 0.76
@@ -175,6 +186,13 @@ final class TouchPadView: UIView {
             Key(id: 10, label: "L", rect: CGRect(x: max(safe.left, 16), y: land ? max(safe.top, 12) + 40 : h * 0.58, width: s * 1.5, height: s * 0.6)),
             Key(id: 11, label: "R", rect: CGRect(x: w - max(safe.right, 16) - s * 1.5, y: land ? max(safe.top, 12) + 40 : h * 0.58, width: s * 1.5, height: s * 0.6)),
         ]
+        if layout != .full {          // two buttons: B on the left, A on the right and a little higher, as on the real pads
+            keys = keys.filter { [4, 5, 6, 7, 8, 0, 2, 3].contains($0.id) || (layout == .twoShoulder && [10, 11].contains($0.id)) }
+            for i in keys.indices {
+                if keys[i].id == 8 { keys[i].rect = r(ax + s * 0.75, ay - s * 0.25, 1.15) }
+                if keys[i].id == 0 { keys[i].rect = r(ax - s * 0.45, ay + s * 0.35, 1.15) }
+            }
+        }
         setNeedsDisplay()
     }
 

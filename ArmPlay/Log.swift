@@ -18,6 +18,26 @@ final class Log: ObservableObject {
         }
         DispatchQueue.main.async { shared.lines.append(line); if shared.lines.count > 500 { shared.lines.removeFirst(100) } }
     }
+    /// waits until everything noted so far is in the file (before a step that may crash the app)
+    static func flush() { shared.queue.sync { } }
     var text: String { lines.joined(separator: "\n") }
     func clear() { lines = []; try? FileManager.default.removeItem(at: file) }
+}
+
+/// a crash (signal) writes what it can to Documents/crash-log.txt before the app goes down: where it was, in the core or in ArmPlay
+enum CrashLog {
+    private static var fd: Int32 = -1
+    static func install() {
+        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("crash-log.txt")
+        if let old = try? String(contentsOf: url), !old.isEmpty { Log.note("the last run ended in a crash:\n" + old.prefix(3000)); try? FileManager.default.removeItem(at: url) }
+        fd = open(url.path, O_WRONLY | O_CREAT | O_TRUNC, 0o644)
+        for sig in [SIGSEGV, SIGBUS, SIGABRT, SIGILL, SIGFPE, SIGTRAP] {
+            signal(sig) { s in
+                var buf = [UnsafeMutableRawPointer?](repeating: nil, count: 64)
+                let msg = "signal \(s)\n"; _ = msg.withCString { write(CrashLog.fd, $0, strlen($0)) }
+                let n = backtrace(&buf, 64); backtrace_symbols_fd(&buf, n, CrashLog.fd)
+                signal(s, SIG_DFL); raise(s)
+            }
+        }
+    }
 }

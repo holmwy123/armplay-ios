@@ -118,6 +118,7 @@ final class LibretroHost {
             guard let d = try? Data(contentsOf: game) else { Log.note("core: couldn't read \(game.lastPathComponent)"); return false }
             data = d
         }
+        Log.note("core: loading \(game.lastPathComponent)"); Log.flush()
         var ok = false
         if let d = data {
             d.withUnsafeBytes { raw in
@@ -246,6 +247,7 @@ final class LibretroHost {
         default: return [:]
         }
     }
+    private static var seenCmds = Set<UInt32>()
     private static var cStrings: [String: UnsafePointer<CChar>] = [:]
     static func cString(_ s: String) -> UnsafePointer<CChar> {
         if let c = cStrings[s] { return c }
@@ -287,6 +289,7 @@ final class LibretroHost {
             }
             return true
         default:
+            if !LibretroHost.seenCmds.contains(cmd) { LibretroHost.seenCmds.insert(cmd); Log.note("core \(frameworkName) asked for environment \(cmd): not offered") }
             return false                                // (variables, log interface, rumble, ... not offered: cores use their defaults)
         }
     }
