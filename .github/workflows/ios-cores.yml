@@ -7,7 +7,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        core: [quicknes, mgba, snes9x, genesis, pcefast, stella, handy, ngp, wswan, prosystem, pcsx]
+        core: [quicknes, mgba, snes9x, genesis, pcefast, stella, handy, ngp, wswan, prosystem, pcsx, picodrive, bsnes, melonds, mupen, ppsspp]
     steps:
       - uses: actions/checkout@v4
       - name: Build ${{ matrix.core }}
@@ -17,13 +17,18 @@ jobs:
             quicknes|mgba) bash cores/scripts/build-${{ matrix.core }}.sh "$PWD/out" ;;
             snes9x)    bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/snes9x libretro Makefile Snes9x ;;
             genesis)   bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/Genesis-Plus-GX . Makefile.libretro GenesisPlusGX ;;
-            pcefast)   bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/beetle-pce-fast-libretro . Makefile PCEFast ;;
+            pcefast)   PRE="sed -i '' '/define fdopen/d' deps/zlib-1.2.11/zutil.h" bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/beetle-pce-fast-libretro . Makefile PCEFast ;;
             stella)    bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/stella2014-libretro . Makefile Stella ;;
             handy)     bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/libretro-handy . Makefile Handy ;;
             ngp)       bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/beetle-ngp-libretro . Makefile NeoGeoPocket ;;
             wswan)     bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/beetle-wswan-libretro . Makefile WonderSwan ;;
             prosystem) bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/prosystem-libretro . Makefile ProSystem ;;
             pcsx)      bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/pcsx_rearmed . Makefile.libretro PCSX DYNAREC=0 ;;
+            picodrive) RECURSE=1 bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/picodrive . Makefile.libretro PicoDrive ;;
+            bsnes)     bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/bsnes-mercury . Makefile Bsnes profile=balanced ;;
+            melonds)   bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/melonDS . Makefile MelonDS HAVE_JIT=0 ;;
+            mupen)     RECURSE=1 bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/mupen64plus-libretro-nx . Makefile Mupen64Plus WITH_DYNAREC= ;;
+            ppsspp)    RECURSE=1 bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/hrydgard/ppsspp libretro Makefile PPSSPP ;;
           esac
       - uses: actions/upload-artifact@v4
         with:
