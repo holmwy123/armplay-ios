@@ -26,6 +26,27 @@ targets:
       - framework: Frameworks/mGBA.framework
         embed: true
         codeSign: true
+      - framework: Frameworks/GenesisPlusGX.framework
+        embed: true
+        codeSign: true
+      - framework: Frameworks/Handy.framework
+        embed: true
+        codeSign: true
+      - framework: Frameworks/NeoGeoPocket.framework
+        embed: true
+        codeSign: true
+      - framework: Frameworks/PCSX.framework
+        embed: true
+        codeSign: true
+      - framework: Frameworks/ProSystem.framework
+        embed: true
+        codeSign: true
+      - framework: Frameworks/Snes9x.framework
+        embed: true
+        codeSign: true
+      - framework: Frameworks/Stella.framework
+        embed: true
+        codeSign: true
     info:
       path: ArmPlay/Info.plist
       properties:
