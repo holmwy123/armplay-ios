@@ -7,7 +7,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        core: [quicknes, mgba, snes9x, genesis, pcefast, stella, handy, ngp, wswan, prosystem, pcsx, picodrive, bsnes, melonds, mupen, ppsspp]
+        core: [quicknes, mgba, snes9x, genesis, pcefast, stella, handy, ngp, wswan, prosystem, pcsx, picodrive, bsnes, melonds, mupen]
     steps:
       - uses: actions/checkout@v4
       - name: Build ${{ matrix.core }}
@@ -27,8 +27,7 @@ jobs:
             picodrive) RECURSE=1 bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/picodrive . Makefile.libretro PicoDrive ;;
             bsnes)     bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/bsnes-mercury . Makefile Bsnes profile=balanced ;;
             melonds)   bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/melonDS . Makefile MelonDS HAVE_JIT=0 ;;
-            mupen)     RECURSE=1 bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/mupen64plus-libretro-nx . Makefile Mupen64Plus WITH_DYNAREC= ;;
-            ppsspp)    RECURSE=1 bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/hrydgard/ppsspp libretro Makefile PPSSPP ;;
+            mupen)     RECURSE=1 PRE="sed -i '' 's/#      include <fp.h>/#      include <math.h>/' custom/dependencies/libpng/pngpriv.h" bash cores/scripts/build-libretro.sh "$PWD/out" https://github.com/libretro/mupen64plus-libretro-nx . Makefile Mupen64Plus WITH_DYNAREC= ;;
           esac
       - uses: actions/upload-artifact@v4
         with:
