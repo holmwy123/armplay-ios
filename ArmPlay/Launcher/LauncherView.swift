@@ -11,6 +11,7 @@ final class LauncherView: UIView {
     var onOpenLog: (() -> Void)?
     var onOpenFiles: (() -> Void)?
     var onImport: (() -> Void)?
+    var onImportFolder: (() -> Void)?
     var onWifi: (() -> Void)?
 
     /// the see-through layer with the words, buttons and top bar
@@ -799,7 +800,8 @@ final class LauncherView: UIView {
         let scan: () -> Void = { [weak self] in guard let s = self else { return }; s.setGames(Library.scan()); s.setPageImg = nil; s.say("\(s.games.count) games found") }
         gamesPage.append(SetItem(label: "Scan for games", value: "\(games.count) games, tidied into ROMs", action: scan))
         gamesPage.append(hd("Add games"))
-        gamesPage.append(SetItem(label: "Import games", value: "From Files or iCloud", action: { [weak self] in self?.settingsOpen = false; self?.onImport?() }))
+        gamesPage.append(SetItem(label: "Import from a folder", value: "USB drive, Files or iCloud", action: { [weak self] in self?.settingsOpen = false; self?.onImportFolder?() }))
+        gamesPage.append(SetItem(label: "Import games", value: "Pick individual files", action: { [weak self] in self?.settingsOpen = false; self?.onImport?() }))
         gamesPage.append(SetItem(label: "Send from a computer", value: "Over Wi-Fi", action: { [weak self] in self?.settingsOpen = false; self?.onWifi?() }))
         gamesPage.append(hd("What shows"))
         gamesPage += soon(["Show hidden games", "Removed games"])

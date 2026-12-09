@@ -41,7 +41,7 @@ enum Library {
         if let x = ia, let y = ib, x.isEqual(y) { return true }
         return false
     }
-    private static func size(_ u: URL) -> Int64 { Int64((try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? -1) }
+    static func size(_ u: URL) -> Int64 { Int64((try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? -1) }
 
     /// is a file with this name and exactly this size already in ArmPlay's folder? (then it isn't copied again)
     static func hasCopy(_ name: String, _ size: Int64) -> Bool {
@@ -59,7 +59,7 @@ enum Library {
 
     private static let generic: Set<String> = ["zip", "7z", "bin", "gz", "img", "m3u", "ecm"]          // (file types too common to guess: only a console's folder name decides)
     /// which console a file is for: its type, or for a type several consoles use (.iso) the folder it's in
-    private static func systemFor(_ rel: String, _ ext: String) -> SystemInfo? {
+    static func systemFor(_ rel: String, _ ext: String) -> SystemInfo? {
         let cands = Systems.all.filter { $0.extensions.contains(ext) }
         if cands.isEmpty { return nil }
         let folders = rel.lowercased().split(separator: "/").dropLast().map { String($0) }

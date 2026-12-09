@@ -2,7 +2,8 @@ import SwiftUI
 import UIKit
 
 final class LauncherViewController: UIViewController {
-    private let launcher = LauncherView()
+    let launcher = LauncherView()
+    private let folderPicker = FolderPicker()
     private var playStart: Date?
 
     override var prefersStatusBarHidden: Bool { true }
@@ -26,6 +27,8 @@ final class LauncherViewController: UIViewController {
         }
         launcher.onImport = { [weak self] in self?.importGames() }
         launcher.onWifi = { [weak self] in self?.wifiUpload() }
+        folderPicker.vc = self
+        launcher.onImportFolder = { [weak self] in self?.importFolder() }
         Library.prepareFolders()
         launcher.playBoot()
         launcher.setGames(Library.scan())
@@ -98,6 +101,14 @@ final class LauncherViewController: UIViewController {
         present(a, animated: true)
     }
 
+    /// pick one folder (a USB drive's ROMs folder, say): every game in it is copied into ROMs/<console>/, with a progress count
+    private func importFolder() {
+        let pick = UIDocumentPickerViewController(forOpeningContentTypes: [.folder])
+        pick.allowsMultipleSelection = false
+        pick.delegate = folderPicker
+        present(pick, animated: true)
+    }
+
     private func importGames() {
         let pick = UIDocumentPickerViewController(forOpeningContentTypes: [.item, .folder])
         pick.allowsMultipleSelection = true
@@ -146,6 +157,58 @@ extension LauncherViewController: UIDocumentPickerDelegate {
                     let done = UIAlertController(title: "Games added", message: "\(copied) copied" + (skipped > 0 ? ", \(skipped) already on the phone (not copied)" : ""), preferredStyle: .alert)
                     done.addAction(UIAlertAction(title: "OK", style: .default))
                     self?.present(done, animated: true)
+                }
+            }
+        }
+    }
+}
+
+
+/// Handles "Import from a folder": copies every game under the chosen folder into ROMs/<console>/. Nothing on the source is changed.
+final class FolderPicker: NSObject, UIDocumentPickerDelegate {
+    weak var vc: LauncherViewController?
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let root = urls.first, let vc = vc else { return }
+        let a = UIAlertController(title: "Adding games", message: "Looking through the folder\u{2026}", preferredStyle: .alert)
+        vc.present(a, animated: true)
+        UIApplication.shared.isIdleTimerDisabled = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let fm = FileManager.default
+            let ok = root.startAccessingSecurityScopedResource()
+            defer { if ok { root.stopAccessingSecurityScopedResource() } }
+            var items: [(URL, SystemInfo)] = []
+            let base = root.resolvingSymlinksInPath().path
+            if let en = fm.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) {
+                for case let u as URL in en {
+                    if (try? u.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true { continue }
+                    let p = u.resolvingSymlinksInPath().path
+                    let rel = root.lastPathComponent + (p.hasPrefix(base) ? String(p.dropFirst(base.count)) : "/" + u.lastPathComponent)
+                    if let sys = Library.systemFor(rel, u.pathExtension.lowercased()) { items.append((u, sys)) }
+                }
+            }
+            var copied = 0, skipped = 0, failed = 0
+            for (i, it) in items.enumerated() {
+                let (src, sys) = it
+                DispatchQueue.main.async { a.message = "\(i + 1) of \(items.count)\n\(src.lastPathComponent)" }
+                let size = Library.size(src)
+                if Library.hasCopy(src.lastPathComponent, size) { skipped += 1; continue }
+                let dir = Library.romsDir.appendingPathComponent(sys.title, isDirectory: true)
+                try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+                let dest = dir.appendingPathComponent(src.lastPathComponent)
+                if fm.fileExists(atPath: dest.path) { skipped += 1; continue }
+                if (try? fm.copyItem(at: src, to: dest)) != nil { copied += 1 } else { try? fm.removeItem(at: dest); failed += 1 }
+            }
+            DispatchQueue.main.async {
+                UIApplication.shared.isIdleTimerDisabled = false
+                vc.launcher.setGames(Library.scan()); vc.launcher.refresh()
+                a.dismiss(animated: true) {
+                    var msg = "\(copied) copied"
+                    if skipped > 0 { msg += ", \(skipped) already on the phone (not copied)" }
+                    if failed > 0 { msg += ", \(failed) couldn't be copied" }
+                    if items.isEmpty { msg = "No games were found in that folder." }
+                    let done = UIAlertController(title: "Games added", message: msg, preferredStyle: .alert)
+                    done.addAction(UIAlertAction(title: "OK", style: .default))
+                    vc.present(done, animated: true)
                 }
             }
         }
