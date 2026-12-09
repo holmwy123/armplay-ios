@@ -47,6 +47,6 @@ private var coreLogLines = 0
 func armplayLogLine(_ p: UnsafePointer<CChar>?) {
     guard let p = p else { return }
     coreLogLines += 1
-    if coreLogLines > 300 { return }
+    if coreLogLines > 500 { return }
     Log.note("core says: " + String(cString: p).trimmingCharacters(in: .whitespacesAndNewlines)); Log.flush()          // (written out at once: the app may crash next)
 }
